@@ -1,0 +1,240 @@
+# SafeORM (phase 1: the basic ORM)
+
+A small TypeScript ORM for PostgreSQL with one runtime dependency (`pg`).
+This is phase 1: tables, queries, related records and transactions.
+The safe migration engine comes later (see the [Roadmap](#roadmap)).
+
+- **Plain-object tables.** A table is ordinary data, so other tools can read it.
+- **Types come from the definition.** No code generation.
+- **Safe by default.** Values are always bound parameters (`$1`, `$2`). Names are checked and quoted in one function. `change` and `remove` refuse to run without a condition.
+
+## Quick start
+
+```bash
+npm install
+npm run db:up        # PostgreSQL 16 on port 5433, database safeorm_test
+npm run example      # runs examples/blog.ts
+npm test             # unit tests (no database)
+npm run test:integration
+```
+
+```ts
+import { connect, defineTable } from 'safeorm';
+
+const users = defineTable({
+  name: 'users',
+  fields: {
+    id:        { type: 'uuid',      primary: true, auto: true },
+    email:     { type: 'text',      required: true, unique: true },
+    name:      { type: 'text',      required: true },
+    age:       { type: 'integer' },
+    isActive:  { type: 'boolean',   required: true, default: true },
+    createdAt: { type: 'timestamp', required: true, auto: true },
+  },
+  hasMany: { posts: { table: 'posts', key: 'userId' } },
+});
+
+const posts = defineTable({
+  name: 'posts',
+  fields: {
+    id:     { type: 'uuid', primary: true, auto: true },
+    userId: { type: 'uuid', required: true, refersTo: 'users.id' },
+    title:  { type: 'text', required: true },
+    body:   { type: 'text' },
+  },
+  belongsTo: { author: { table: 'users', key: 'userId' } },
+});
+
+const db = connect('postgres://postgres:postgres@localhost:5433/safeorm_test', { users, posts });
+
+const asha = await db.users.add({ email: 'asha@x.com', name: 'Asha' });
+const adults = await db.users.list({ where: [['age', '>=', 18]], sort: ['name', 'asc'] });
+await db.close();
+```
+
+## Defining tables
+
+`defineTable({ name, fields, hasMany?, belongsTo? })` checks the definition and returns the same object, with its exact type kept.
+
+**Field types** and what you get in JavaScript:
+
+| type | JS type | PostgreSQL |
+| --- | --- | --- |
+| `text` | `string` | `TEXT` |
+| `integer` | `number` | `INTEGER` |
+| `bigint` | `string` (no precision lost) | `BIGINT` |
+| `boolean` | `boolean` | `BOOLEAN` |
+| `uuid` | `string` | `UUID` |
+| `timestamp` | `Date` | `TIMESTAMPTZ` |
+| `date` | `string` (`'2024-02-29'`) | `DATE` |
+| `json` | anything JSON | `JSONB` |
+| `decimal` | `string` (no precision lost) | `NUMERIC` |
+
+**Field flags:** `primary`, `required`, `unique`, `default`, `auto`, `refersTo: 'table.field'`, `column`, `requiredOnCreate`.
+
+- Field `createdAt` is stored in column `created_at` (`toSnakeCase`). Use `column: 'name'` to override.
+- `primary` means "never null", just like `required`. A table can have at most one primary key.
+- `auto` lets the database fill the value: `uuid` (`gen_random_uuid()`), `timestamp` (`now()`), `date`, and `integer`/`bigint` (identity column).
+- `requiredOnCreate: true` leaves the column nullable in the database, but `add()` rejects a record that leaves the field out (or gives `null`), both in the TypeScript type and at runtime. It protects old rows during future migrations.
+- Relations: `hasMany: { posts: { table: 'posts', key: 'userId' } }` means `posts.userId` points to `users.id`. `belongsTo: { author: { table: 'users', key: 'userId' } }` means `posts.userId` points to `users.id`. A field called `or` is not allowed.
+
+**Types.** `RowOf<T>` is what you get back: required fields are `T`, others are `T | null`. `NewRowOf<T>` is what `add` accepts: fields that are `required` with no `default`/`auto` (and every `requiredOnCreate` field) are mandatory, the rest are optional.
+
+## Connecting
+
+```ts
+const db = connect(url, { users, posts }, { log: (sql, params) => console.log(sql, params) });
+```
+
+- Uses a `pg.Pool`. `log` is optional and is called before every statement.
+- `db.sql(text, params)` runs raw SQL with bound parameters.
+- `db.createTables()` / `db.dropTables()` run `CREATE TABLE IF NOT EXISTS` / `DROP TABLE IF EXISTS` in the right order. **Only for tests and demos.** Real schema changes will use the migration engine.
+- `db.close()` closes the pool.
+
+## Methods
+
+### `add` / `addMany`
+
+```ts
+const asha = await db.users.add({ email: 'asha@x.com', name: 'Asha' });
+const saved = await db.users.addMany([{ email: 'a@x.com', name: 'A' }, { email: 'b@x.com', name: 'B' }]);
+```
+
+Return what was saved (including generated `id` and `createdAt`). Required fields and `requiredOnCreate` fields are checked before any SQL is sent. `addMany([])` throws. Big inputs are split so no statement has more than 65,535 parameters, and all batches run in one transaction (if one fails, none are saved).
+
+### `get`
+
+```ts
+const one = await db.users.get(asha.id);   // the record, or null
+```
+
+### `list`
+
+```ts
+const rows = await db.users.list({
+  where: [['age', '>=', 18], ['name', 'like', 'A%']],
+  sort:  ['createdAt', 'desc'],          // or [['age', 'asc'], ['name', 'asc']]
+  take:  20,                             // LIMIT
+  skip:  0,                              // OFFSET
+  with:  ['posts'],                      // load related records
+});
+```
+
+**`where`**
+
+- Short form: `{ email: 'a@x.com', isActive: true }` means all are equal. `null` means `IS NULL`.
+- Long form: `[['age', '>=', 18], ['name', 'like', 'A%']]`, joined with AND.
+- OR, once, at the top level: `{ or: [{ name: 'Bo' }, [['age', '>', 40]]] }`.
+- Operators: `=`, `!=`, `<`, `<=`, `>`, `>=`, `like`, `ilike`, `in`, `not in`.
+- `in` / `not in` send the whole list as one parameter (`= ANY($1)` / `<> ALL($1)`), so the list can be any length, even empty.
+- Field names in `where`, `sort` and `set` must be real fields: a TypeScript error and a runtime error. A value of `undefined` is an error (it would silently drop the filter); use `null`.
+- Without `sort`, PostgreSQL does not promise an order. Add `sort` when you use `take`/`skip`.
+
+### `first`
+
+Like `list`, but returns one record or `null`.
+
+```ts
+const first = await db.users.first({ where: { email: 'asha@x.com' } });
+```
+
+### `change`
+
+```ts
+const updated = await db.users.change({ where: { id: asha.id }, set: { name: 'Asha K' } });   // updated records
+```
+
+### `remove`
+
+```ts
+const howMany = await db.users.remove({ where: { id: asha.id } });   // number removed
+```
+
+**Safety:** `change` and `remove` throw `UnsafeOperationError` when `where` is missing or empty (`{}`, `[]`, `{ or: [] }`). TypeScript also requires `where` or `everything: true`. To touch every row, say so: `db.users.remove({ everything: true })`.
+
+### `count`
+
+```ts
+const n = await db.users.count({ where: { isActive: true } });
+```
+
+### `explain`
+
+Shows the SQL and parameters without running anything. Kinds: `add`, `list`, `first`, `change`, `remove`, `count`.
+
+```ts
+db.users.explain('list', { where: [['age', '>', 18]], take: 5 });
+// { sql: 'SELECT ... FROM "users" WHERE "age" > $1 LIMIT $2', params: [18, 5] }
+```
+
+## Related records
+
+`with` loads related records with **one extra query per relation**, then attaches them in memory (no N+1 problem).
+
+```ts
+const users = await db.users.list({ with: ['posts'] });    // user.posts: Post[]
+const posts = await db.posts.list({ with: ['author'] });   // post.author: User | null
+```
+
+The result type includes only the relations you asked for.
+
+## Transactions
+
+```ts
+await db.transaction(async (t) => {
+  const u = await t.users.add({ email: 'b@x.com', name: 'Bo' });
+  await t.posts.add({ userId: u.id, title: 'Hello' });
+});   // commits if it finishes, rolls back if it throws
+```
+
+`t` has the same tables and methods as `db` and uses one connection. A nested `t.transaction(...)` uses a `SAVEPOINT`, so the inner part can fail and roll back alone while the outer transaction carries on.
+
+## Errors
+
+All extend `SafeORMError` and keep the original error in `cause`. Each has `table` and `fields` when known, and a plain-English message naming them.
+
+| class | when |
+| --- | --- |
+| `ValidationError` | bad input, caught before the database is touched |
+| `UnsafeOperationError` | `change`/`remove` without `where` |
+| `UniqueError` | PostgreSQL 23505 |
+| `ForeignKeyError` | PostgreSQL 23503 |
+| `NotNullError` | PostgreSQL 23502 |
+| `QueryError` | any other database problem |
+
+## Project layout
+
+```
+src/
+  index.ts          public exports
+  errors/           error classes
+  schema/           table.ts (the shapes), define.ts (defineTable + checks)
+  sql/              pure functions that build SQL + params, no I/O
+    names.ts          quoteName, toSnakeCase, column mapping
+    where.ts  select.ts  insert.ts  modify.ts  ddl.ts
+  types/            row.ts (RowOf, NewRowOf), query.ts, relations.ts, api.ts
+  client/           everything that talks to PostgreSQL
+    connect.ts        connect() and the db object
+    runner.ts         pg.Pool, transactions, savepoints (the only place that runs SQL)
+    table-api.ts      the methods on db.<table>
+    relations.ts      `with` loading
+    registry.ts       checks at connect()
+    pg-errors.ts      PostgreSQL errors -> SafeORM errors
+tests/
+  fixtures/         tables shared by the tests
+  unit/             no database needed (also holds the compile-time type checks)
+  integration/      real PostgreSQL
+examples/blog.ts
+```
+
+## Roadmap
+
+Not built yet:
+
+- Migration engine: compare code-defined tables with the live database
+- SQL preview and data-loss warnings (a preview page)
+- Rename detection
+- Pooled-connection-URL detection
+- Batched nested inserts
+- Other databases (all database calls are behind one `run(sql, params)` function for this reason)
+- A CLI
