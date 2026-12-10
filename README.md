@@ -70,12 +70,18 @@ await db.close();
 | `json` | anything JSON | `JSONB` |
 | `decimal` | `string` (no precision lost) | `NUMERIC` |
 
-**Field flags:** `primary`, `required`, `unique`, `default`, `auto`, `refersTo: 'table.field'`, `column`, `requiredOnCreate`.
+**Field flags:** `primary`, `required`, `unique`, `default`, `auto`, `refersTo: 'table.field'`, `onDelete`, `min`, `max`, `oneOf`, `column`, `requiredOnCreate`.
 
 - Field `createdAt` is stored in column `created_at` (`toSnakeCase`). Use `column: 'name'` to override.
 - `primary` means "never null", just like `required`. A table can have at most one primary key.
 - `auto` lets the database fill the value: `uuid` (`gen_random_uuid()`), `timestamp` (`now()`), `date`, and `integer`/`bigint` (identity column).
 - `requiredOnCreate: true` leaves the column nullable in the database, but `add()` rejects a record that leaves the field out (or gives `null`), both in the TypeScript type and at runtime. It protects old rows during future migrations.
+- `onDelete` (needs `refersTo`) says what happens to this row when the row it points to is deleted:
+  `'cascade'` deletes it too, `'setNull'` keeps it and clears the link (the field must not be `required`),
+  `'restrict'` refuses the delete. Without `onDelete` the delete is refused (`ForeignKeyError`).
+- `min` / `max` (integer, bigint, decimal) and `oneOf` (text, integer) become a `CHECK` rule in the database.
+  `oneOf: ['admin', 'member']` also narrows the TypeScript type to `'admin' | 'member'`. A broken rule throws `CheckError`.
+  They are fixed values written in the table definition, so they are written into `CREATE TABLE` (like `default`).
 - Relations: `hasMany: { posts: { table: 'posts', key: 'userId' } }` means `posts.userId` points to `users.id`. `belongsTo: { author: { table: 'users', key: 'userId' } }` means `posts.userId` points to `users.id`. A field called `or` is not allowed.
 
 **Types.** `RowOf<T>` is what you get back: required fields are `T`, others are `T | null`. `NewRowOf<T>` is what `add` accepts: fields that are `required` with no `default`/`auto` (and every `requiredOnCreate` field) are mandatory, the rest are optional.
@@ -200,6 +206,7 @@ All extend `SafeORMError` and keep the original error in `cause`. Each has `tabl
 | `UniqueError` | PostgreSQL 23505 |
 | `ForeignKeyError` | PostgreSQL 23503 |
 | `NotNullError` | PostgreSQL 23502 |
+| `CheckError` | PostgreSQL 23514 (a `min`, `max` or `oneOf` rule was broken) |
 | `QueryError` | any other database problem |
 
 ## Project layout

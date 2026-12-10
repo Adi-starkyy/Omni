@@ -61,6 +61,29 @@ function defaultLiteral(tableName: string, fieldName: string, field: Field): str
   });
 }
 
+const ON_DELETE = { cascade: 'CASCADE', setNull: 'SET NULL', restrict: 'RESTRICT' } as const;
+
+/** min, max and oneOf become one CHECK rule. (They are developer-written schema values, like defaults.) */
+function checkRule(column: string, field: Field): string | undefined {
+  const tests: string[] = [];
+  if (field.min !== undefined) tests.push(`${column} >= ${Number(field.min)}`);
+  if (field.max !== undefined) tests.push(`${column} <= ${Number(field.max)}`);
+  if (field.oneOf !== undefined) {
+    const values = field.oneOf.map((v) => (typeof v === 'number' ? String(v) : quoteText(v)));
+    tests.push(`${column} IN (${values.join(', ')})`);
+  }
+  return tests.length ? tests.join(' AND ') : undefined;
+}
+
+/** The same rule in plain English, for error messages. */
+export function describeRule(field: Field): string {
+  const words: string[] = [];
+  if (field.min !== undefined) words.push(`at least ${field.min}`);
+  if (field.max !== undefined) words.push(`at most ${field.max}`);
+  if (field.oneOf !== undefined) words.push(`one of: ${field.oneOf.join(', ')}`);
+  return words.join(' and ');
+}
+
 function columnDefinition(table: Table, fieldName: string, tables: Table[]): string {
   const field = table.fields[fieldName];
   const parts = [quoteName(columnOf(table, fieldName)), SQL_TYPES[field.type]];
@@ -78,8 +101,12 @@ function columnDefinition(table: Table, fieldName: string, tables: Table[]): str
     const target = tables.find((t) => t.name === targetName);
     // If we know the other table we can use its column override; otherwise assume snake_case.
     const targetColumn = target && Object.hasOwn(target.fields, targetField) ? columnOf(target, targetField) : toSnakeCase(targetField);
-    parts.push(`REFERENCES ${quoteName(targetName)} (${quoteName(targetColumn)})`);
+    const action = field.onDelete ? ` ON DELETE ${ON_DELETE[field.onDelete]}` : '';
+    parts.push(`REFERENCES ${quoteName(targetName)} (${quoteName(targetColumn)})${action}`);
   }
+
+  const rule = checkRule(quoteName(columnOf(table, fieldName)), field);
+  if (rule) parts.push(`CHECK (${rule})`);
   return parts.join(' ');
 }
 

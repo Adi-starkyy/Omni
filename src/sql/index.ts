@@ -6,4 +6,4 @@ export { buildWhere, isEmptyWhere } from './where.js';
 export { buildCount, buildList } from './select.js';
 export { buildAdd, buildAddBatches } from './insert.js';
 export { buildChange, buildRemove } from './modify.js';
-export { autoClause, buildCreateTable, buildDropTable, isFieldType } from './ddl.js';
+export { autoClause, describeRule, buildCreateTable, buildDropTable, isFieldType } from './ddl.js';

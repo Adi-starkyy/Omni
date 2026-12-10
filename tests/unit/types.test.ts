@@ -1,10 +1,10 @@
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import { connect } from '../../src/index.js';
-import { notes, posts, users } from '../fixtures/tables.js';
+import { members, notes, posts, users } from '../fixtures/tables.js';
 
 describe('types', () => {
   // connect() does not open a connection until the first query, so this needs no database.
-  const db = connect('postgres://unused', { users, posts, notes });
+  const db = connect('postgres://unused', { users, posts, notes, members });
 
   it('RowOf: required is T, optional is T | null', () => {
     type User = Awaited<ReturnType<typeof db.users.get>>;
@@ -72,5 +72,15 @@ describe('types', () => {
       expectTypeOf(withAuthor!.author!.email).toEqualTypeOf<string>();
     };
     expect(check).toBeTypeOf('function');
+  });
+
+  it('oneOf narrows the type to the allowed values', () => {
+    type Member = NonNullable<Awaited<ReturnType<typeof db.members.get>>>;
+    expectTypeOf<Member['role']>().toEqualTypeOf<'admin' | 'member'>();
+    const never = () => {
+      // @ts-expect-error 'boss' is not one of the allowed roles
+      db.members.change({ where: { id: 'x' }, set: { role: 'boss' } });
+    };
+    expect(never).toBeTypeOf('function');
   });
 });

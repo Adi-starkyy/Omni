@@ -55,4 +55,24 @@ export const bulk = defineTable({
   },
 });
 
-export const allTables = { users, posts, notes, bulk };
+// For onDelete and CHECK rules.
+export const teams = defineTable({
+  name: 'teams',
+  fields: {
+    id: { type: 'uuid', primary: true, auto: true },
+    name: { type: 'text', required: true },
+  },
+});
+
+export const members = defineTable({
+  name: 'members',
+  fields: {
+    id: { type: 'uuid', primary: true, auto: true },
+    teamId: { type: 'uuid', required: true, refersTo: 'teams.id', onDelete: 'cascade' },
+    formerTeamId: { type: 'uuid', refersTo: 'teams.id', onDelete: 'setNull' },
+    age: { type: 'integer', min: 0, max: 150 },
+    role: { type: 'text', required: true, default: 'member', oneOf: ['admin', 'member'] },
+  },
+});
+
+export const allTables = { users, posts, notes, bulk, teams, members };

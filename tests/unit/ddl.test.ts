@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildCreateTable } from '../../src/sql/index.js';
 import { defineTable } from '../../src/index.js';
-import { bulk, notes, posts, users } from '../fixtures/tables.js';
+import { bulk, members, notes, posts, teams, users } from '../fixtures/tables.js';
 
 describe('buildCreateTable', () => {
   it('writes the users table', () => {
@@ -29,5 +29,25 @@ describe('buildCreateTable', () => {
   it('escapes quotes in default values', () => {
     const t = defineTable({ name: 't', fields: { s: { type: 'text', default: "it's" } } });
     expect(buildCreateTable(t).sql).toContain(`DEFAULT 'it''s'`);
+  });
+});
+
+describe('onDelete and CHECK rules', () => {
+  it('writes ON DELETE actions', () => {
+    const sql = buildCreateTable(members, [teams, members]).sql;
+    expect(sql).toContain('"team_id" UUID NOT NULL REFERENCES "teams" ("id") ON DELETE CASCADE');
+    expect(sql).toContain('"former_team_id" UUID REFERENCES "teams" ("id") ON DELETE SET NULL');
+    expect(buildCreateTable(posts, [users, posts]).sql).not.toContain('ON DELETE'); // default: refuse the delete
+  });
+
+  it('writes min, max and oneOf as CHECK rules', () => {
+    const sql = buildCreateTable(members).sql;
+    expect(sql).toContain('"age" INTEGER CHECK ("age" >= 0 AND "age" <= 150)');
+    expect(sql).toContain(`"role" TEXT DEFAULT 'member' NOT NULL CHECK ("role" IN ('admin', 'member'))`);
+  });
+
+  it('escapes quotes inside oneOf values', () => {
+    const t = defineTable({ name: 't', fields: { s: { type: 'text', oneOf: ["it's", 'ok'] } } });
+    expect(buildCreateTable(t).sql).toContain(`IN ('it''s', 'ok')`);
   });
 });

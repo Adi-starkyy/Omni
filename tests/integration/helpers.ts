@@ -23,6 +23,8 @@ export function useDatabase(): void {
     await db.users.remove({ everything: true });
     await db.notes.remove({ everything: true });
     await db.bulk.remove({ everything: true });
+    await db.members.remove({ everything: true });
+    await db.teams.remove({ everything: true });
     log.length = 0;
   });
 

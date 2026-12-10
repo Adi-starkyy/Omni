@@ -35,5 +35,8 @@ export class ForeignKeyError extends SafeORMError {}
 /** PostgreSQL error 23502: NULL was given for a column that cannot be NULL. */
 export class NotNullError extends SafeORMError {}
 
+/** PostgreSQL error 23514: a value broke a rule (min, max or oneOf). */
+export class CheckError extends SafeORMError {}
+
 /** Any other database problem. */
 export class QueryError extends SafeORMError {}

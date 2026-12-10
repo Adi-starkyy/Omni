@@ -3,9 +3,9 @@
 import { ValidationError } from '../errors/index.js';
 import { autoClause, isFieldType } from '../sql/ddl.js';
 import { quoteName, toSnakeCase } from '../sql/names.js';
-import type { Table } from './table.js';
+import type { Field, Table } from './table.js';
 
-const FIELD_SETTINGS = ['type', 'primary', 'required', 'requiredOnCreate', 'unique', 'default', 'auto', 'refersTo', 'column'];
+const FIELD_SETTINGS = ['type', 'primary', 'required', 'requiredOnCreate', 'unique', 'default', 'auto', 'refersTo', 'column', 'onDelete', 'min', 'max', 'oneOf'];
 
 /**
  * Returns the same object it was given, with its exact type kept.
@@ -63,6 +63,7 @@ function checkTable(table: Table): void {
     if (field.refersTo !== undefined && !/^[A-Za-z_]\w*\.[A-Za-z_]\w*$/.test(field.refersTo)) {
       fail(`Field "${table.name}.${name}": refersTo must look like 'table.field', for example 'users.id'.`, name);
     }
+    checkRules(table.name, name, field, fail);
   }
   if (primaryCount > 1) fail(`Table "${table.name}" has more than one primary key. Only one is supported.`);
 
@@ -78,4 +79,44 @@ function checkTable(table: Table): void {
   }
   const both = Object.keys(table.hasMany ?? {}).filter((n) => Object.hasOwn(table.belongsTo ?? {}, n));
   if (both.length) fail(`"${both[0]}" is used in both hasMany and belongsTo on "${table.name}".`);
+}
+
+// onDelete, min, max and oneOf: make sure they make sense for the field.
+function checkRules(tableName: string, name: string, field: Field, fail: (message: string, field?: string) => never): void {
+  const label = `Field "${tableName}.${name}"`;
+
+  if (field.onDelete !== undefined) {
+    if (!field.refersTo) fail(`${label} has "onDelete" but no "refersTo".`, name);
+    if (!['cascade', 'setNull', 'restrict'].includes(field.onDelete)) {
+      fail(`${label}: onDelete must be 'cascade', 'setNull' or 'restrict'.`, name);
+    }
+    if (field.onDelete === 'setNull' && (field.required || field.primary)) {
+      fail(`${label} cannot use onDelete 'setNull' because it can never be null (remove "required").`, name);
+    }
+  }
+
+  if (field.min !== undefined || field.max !== undefined) {
+    if (!['integer', 'bigint', 'decimal'].includes(field.type)) {
+      fail(`${label} is type "${field.type}", and "min"/"max" only work for integer, bigint and decimal.`, name);
+    }
+    for (const [key, value] of [['min', field.min], ['max', field.max]] as const) {
+      if (value !== undefined && (typeof value !== 'number' || !Number.isFinite(value))) fail(`${label}: "${key}" must be a number.`, name);
+    }
+    if (field.min !== undefined && field.max !== undefined && field.min > field.max) {
+      fail(`${label}: "min" (${field.min}) is bigger than "max" (${field.max}).`, name);
+    }
+  }
+
+  if (field.oneOf !== undefined) {
+    if (field.type !== 'text' && field.type !== 'integer') {
+      fail(`${label} is type "${field.type}", and "oneOf" only works for text and integer.`, name);
+    }
+    if (!Array.isArray(field.oneOf) || field.oneOf.length === 0) fail(`${label}: "oneOf" needs a list with at least one value.`, name);
+    const expected = field.type === 'text' ? 'string' : 'number';
+    for (const value of field.oneOf) {
+      if (typeof value !== expected || (typeof value === 'number' && !Number.isFinite(value))) {
+        fail(`${label}: every "oneOf" value must be a ${field.type === 'text' ? 'string' : 'number'}.`, name);
+      }
+    }
+  }
 }

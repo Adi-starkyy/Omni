@@ -26,7 +26,10 @@ export type FieldName<T extends Table> = keyof T['fields'] & string;
 // A field that can never be null: `required`, or the primary key.
 type NotNull<F> = F extends { required: true } ? true : F extends { primary: true } ? true : false;
 
-type Stored<F extends Field> = NotNull<F> extends true ? TypeMap[F['type']] : TypeMap[F['type']] | null;
+// The JS type of a field. `oneOf: ['a', 'b']` narrows text to 'a' | 'b'.
+type ValueType<F extends Field> = F extends { oneOf: readonly (infer U)[] } ? U : TypeMap[F['type']];
+
+type Stored<F extends Field> = NotNull<F> extends true ? ValueType<F> : ValueType<F> | null;
 
 /** What you get back: required fields are `T`, all others are `T | null`. */
 export type RowOf<T extends Table> = Simplify<{ -readonly [K in keyof T['fields']]: Stored<T['fields'][K]> }>;
@@ -47,7 +50,7 @@ type MandatoryKeys<T extends Table> = {
 type OptionalKeys<T extends Table> = Exclude<keyof T['fields'], MandatoryKeys<T>>;
 
 // A requiredOnCreate field has a nullable column, but add() wants a real value for it.
-type Given<F extends Field> = F extends { requiredOnCreate: true } ? TypeMap[F['type']] : Stored<F>;
+type Given<F extends Field> = F extends { requiredOnCreate: true } ? ValueType<F> : Stored<F>;
 
 /** What you pass to add(): required fields without a default/auto are mandatory, the rest optional. */
 export type NewRowOf<T extends Table> = Simplify<

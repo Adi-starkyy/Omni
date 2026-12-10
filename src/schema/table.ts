@@ -3,6 +3,9 @@
 
 export type FieldType = 'text' | 'integer' | 'bigint' | 'boolean' | 'uuid' | 'timestamp' | 'date' | 'json' | 'decimal';
 
+/** cascade: delete this row too. setNull: keep it, clear the link. restrict: refuse the delete. */
+export type OnDelete = 'cascade' | 'setNull' | 'restrict';
+
 export interface Field {
   type: FieldType;
   /** The primary key. Never null. A table can have at most one. */
@@ -20,6 +23,14 @@ export interface Field {
   refersTo?: `${string}.${string}`;
   /** Override the database column name (default: the field name in snake_case). */
   column?: string;
+  /** What happens to this row when the row it refers to is deleted (needs `refersTo`). Default: the delete is refused. */
+  onDelete?: OnDelete;
+  /** Smallest allowed value (integer, bigint, decimal). Becomes a CHECK rule in the database. */
+  min?: number;
+  /** Largest allowed value (integer, bigint, decimal). Becomes a CHECK rule in the database. */
+  max?: number;
+  /** The only allowed values (text or integer). Becomes a CHECK rule, and narrows the TypeScript type. */
+  oneOf?: readonly (string | number)[];
 }
 
 export interface Relation {

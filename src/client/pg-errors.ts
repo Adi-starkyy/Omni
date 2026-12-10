@@ -1,6 +1,6 @@
-import { ForeignKeyError, NotNullError, QueryError, SafeORMError, UniqueError } from '../errors/index.js';
+import { CheckError, ForeignKeyError, NotNullError, QueryError, SafeORMError, UniqueError } from '../errors/index.js';
 import type { Table } from '../schema/table.js';
-import { columnOf } from '../sql/index.js';
+import { columnOf, describeRule } from '../sql/index.js';
 
 // ---------------------------------------------------------------------------
 // PostgreSQL errors -> SafeORM errors
@@ -11,6 +11,7 @@ interface PgError {
   table?: string;
   column?: string;
   detail?: string;
+  constraint?: string;
   message?: string;
 }
 
@@ -51,6 +52,15 @@ export function translateError(error: unknown, tables: Table[]): Error {
       return new ForeignKeyError(
         `Cannot delete or change a record in "${parent}": records in "${tableName}" still refer to it.`,
         options(),
+      );
+    }
+    case '23514': {
+      // PostgreSQL names a column's CHECK rule "<table>_<column>_check".
+      const field = table && Object.keys(table.fields).find((f) => e.constraint === `${table.name}_${columnOf(table, f)}_check`);
+      const rule = table && field ? describeRule(table.fields[field]) : '';
+      return new CheckError(
+        field ? `Cannot save to "${tableName}": "${field}" must be ${rule}.` : `Cannot save to "${tableName}": a value breaks a rule (${e.constraint ?? 'check'}).`,
+        options(field ? [field] : undefined),
       );
     }
     default:
