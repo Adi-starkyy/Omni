@@ -5,7 +5,7 @@
 // Names are real database names (created_at, not createdAt), and types are
 // PostgreSQL's own (timestamptz, not timestamp).
 
-export type ReferentialAction = 'no action' | 'restrict' | 'cascade' | 'set null';
+export type ReferentialAction = 'no action' | 'restrict' | 'cascade' | 'set null' | 'set default';
 
 export interface ColumnModel {
   name: string;

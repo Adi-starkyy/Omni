@@ -1,6 +1,7 @@
 import type { Field, OnDelete, Table } from '../schema/table.js';
 import { AUTO_EXPRESSIONS, SQL_TYPES, defaultLiteral, isIdentity, resolveReference } from '../sql/ddl.js';
 import { columnOf } from '../sql/names.js';
+import { jsonLiteral } from './defaults.js';
 import type { ColumnModel, ForeignKeyModel, ReferentialAction, SchemaModel, TableModel } from './model.js';
 
 // PostgreSQL's own default when no ON DELETE is written is NO ACTION, which is
@@ -44,8 +45,8 @@ function defaultExpression(tableName: string, fieldName: string, field: Field): 
   if (field.auto) return AUTO_EXPRESSIONS[field.type] ?? null;
   if (field.default === undefined) return null;
   if (typeof field.default === 'boolean') return String(field.default);
-  // PostgreSQL reports a jsonb default without its ::jsonb cast.
-  return defaultLiteral(tableName, fieldName, field).replace(/::jsonb$/, '');
+  if (field.type === 'json') return jsonLiteral(field.default);
+  return defaultLiteral(tableName, fieldName, field);
 }
 
 function foreignKey(table: Table, name: string, field: Field, allTables: Table[]): ForeignKeyModel {
