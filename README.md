@@ -1,4 +1,4 @@
-# SafeORM (phase 1: the basic ORM)
+# @adi-starkyy/omniorm (phase 1: the basic ORM)
 
 A small TypeScript ORM for PostgreSQL with one runtime dependency (`pg`).
 This is phase 1: tables, queries, related records and transactions.
@@ -7,6 +7,14 @@ The safe migration engine comes later (see the [Roadmap](#roadmap)).
 - **Plain-object tables.** A table is ordinary data, so other tools can read it.
 - **Types come from the definition.** No code generation.
 - **Safe by default.** Values are always bound parameters (`$1`, `$2`). Names are checked and quoted in one function. `change` and `remove` refuse to run without a condition.
+
+## Install
+
+```bash
+npm install @adi-starkyy/omniorm
+```
+
+Needs Node 20 or later and a PostgreSQL database.
 
 ## Quick start
 
@@ -19,7 +27,7 @@ npm run test:integration
 ```
 
 ```ts
-import { connect, defineTable } from 'safeorm';
+import { connect, defineTable } from '@adi-starkyy/omniorm';
 
 const users = defineTable({
   name: 'users',

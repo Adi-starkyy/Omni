@@ -1,7 +1,19 @@
 {
-  "name": "safeorm",
+  "name": "@adi-starkyy/omniorm",
   "version": "0.1.0",
-  "description": "A small, safe TypeScript ORM for PostgreSQL (phase 1: the basic ORM).",
+  "description": "A small, safe, typed ORM for PostgreSQL. Tables are plain objects; values are always bound parameters.",
+  "keywords": [
+    "orm",
+    "postgres",
+    "postgresql",
+    "typescript",
+    "sql",
+    "database",
+    "safe",
+    "pg"
+  ],
+  "license": "MIT",
+  "author": "Adrijo Bhowmik",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -12,10 +24,16 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "README.md",
+    "LICENSE"
   ],
+  "sideEffects": false,
   "engines": {
     "node": ">=20"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
@@ -24,7 +42,8 @@
     "test:integration": "vitest run tests/integration",
     "db:up": "docker compose up -d --wait",
     "db:down": "docker compose down -v",
-    "example": "tsx examples/blog.ts"
+    "example": "tsx examples/blog.ts",
+    "prepublishOnly": "npm run typecheck && npm test && npm run build"
   },
   "dependencies": {
     "pg": "^8.23.1"

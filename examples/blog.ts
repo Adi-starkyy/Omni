@@ -1,5 +1,5 @@
 // A small blog: run it with `npm run db:up` and then `npm run example`.
-// (In your own project, import from 'safeorm' instead of '../src/index.js'.)
+// (In your own project, import from '@adi-starkyy/omniorm' instead of '../src/index.js'.)
 import { connect, defineTable, UniqueError } from '../src/index.js';
 
 const users = defineTable({
