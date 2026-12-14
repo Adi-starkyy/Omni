@@ -14,10 +14,12 @@ export interface Database {
 }
 
 export function createDatabase(url: string, tables: Table[], log?: LogFunction): Database {
-  // Default pg returns `date` as a JS Date in local time, which shifts days. We want 'YYYY-MM-DD'.
+  // Default pg turns these into JS objects that shift with the local time zone (or into odd interval objects).
+  // We keep them as the text PostgreSQL sends: date 'YYYY-MM-DD', datetime 'YYYY-MM-DD HH:MM:SS', interval '1 day'.
+  const AS_TEXT = new Set([1082, 1114, 1186]);
   const types = {
     getTypeParser: (oid: number, format?: string) =>
-      oid === 1082 ? (text: string) => text : (pg.types.getTypeParser as Function)(oid, format),
+      AS_TEXT.has(oid) ? (text: string) => text : (pg.types.getTypeParser as Function)(oid, format),
   } as unknown as pg.ClientConfig['types'];
 
   const pool = new pg.Pool({ connectionString: url, types });

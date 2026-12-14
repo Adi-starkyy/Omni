@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { QueryError, ValidationError } from '../../src/index.js';
+import { ValidationError } from '../../src/index.js';
 import { db, log, seedUsers, useDatabase } from './helpers.js';
 
 useDatabase();
@@ -168,8 +168,9 @@ describe('upsert', () => {
     expect(await db.users.count({ where: { email: 'same@x.com' } })).toBe(1);
   });
 
-  it('reports PostgreSQL when the fields have no unique rule behind them', async () => {
-    await expect(db.users.upsert({ email: 'a@x.com', name: 'A' }, { on: ['email', 'name'] })).rejects.toThrow(QueryError);
+  it('refuses fields that are not a unique rule, before asking the database', async () => {
+    await expect(db.users.upsert({ email: 'a@x.com', name: 'A' }, { on: ['email', 'name'] })).rejects.toThrow(ValidationError);
+    expect(log).toHaveLength(0);
   });
 });
 

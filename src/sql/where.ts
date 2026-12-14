@@ -83,6 +83,9 @@ export function buildWhere(table: Table, where: WhereInput | undefined, offset =
   return { sql: andGroup(where), params };
 }
 
+// What a list field (array: true) understands.
+const LIST_OPERATORS: Operator[] = ['=', '!=', 'contains', 'overlaps'];
+
 /** One test such as `"age" >= $1` or `"name" IS NULL`. */
 function buildTest(
   table: Table,
@@ -108,7 +111,26 @@ function buildTest(
     });
   }
 
+  // A list field can only be compared as a whole, or with contains / overlaps.
+  const isList = field.array === true;
+  if (isList && !LIST_OPERATORS.includes(operator as Operator)) {
+    throw new ValidationError(`The ${where} is a list field, so it only supports ${LIST_OPERATORS.map((o) => `"${o}"`).join(', ')}.`, {
+      table: table.name,
+      fields: [fieldName],
+    });
+  }
+  if (!isList && (operator === 'contains' || operator === 'overlaps')) {
+    throw new ValidationError(`The ${where} uses "${operator}", which only works on list fields (array: true).`, { table: table.name, fields: [fieldName] });
+  }
+
   switch (operator as Operator) {
+    case 'contains':
+    case 'overlaps':
+      if (!Array.isArray(value)) {
+        throw new ValidationError(`The ${where} needs a list of values for "${operator}".`, { table: table.name, fields: [fieldName] });
+      }
+      // @> means "has all of these", && means "has at least one of these".
+      return `${column} ${operator === 'contains' ? '@>' : '&&'} ${bind(value)}`;
     case '=':
       return value === null ? `${column} IS NULL` : `${column} = ${bind(toParam(field, value))}`;
     case '!=':

@@ -1,7 +1,7 @@
 // The methods on one table: db.users.add, db.users.list, ...
 
 import { ValidationError } from '../errors/index.js';
-import { primaryKeyOf } from '../schema/define.js';
+import { primaryKeyFields } from '../schema/keys.js';
 import type { Table } from '../schema/table.js';
 import {
   buildAdd,
@@ -63,14 +63,32 @@ export function makeTableApi(table: Table, allTables: Table[], runner: Runner) {
     addMany,
 
     async get(id: unknown) {
-      const key = primaryKeyOf(table);
-      if (!key) {
+      const keys = primaryKeyFields(table);
+      if (keys.length === 0) {
         throw new ValidationError(`Table "${table.name}" has no primary key, so get() cannot be used. Use first() instead.`, { table: table.name });
       }
       if (id === null || id === undefined) {
         throw new ValidationError(`get() on "${table.name}" needs an id, but got ${String(id)}.`, { table: table.name });
       }
-      return (await find({ where: { [key]: id }, take: 1 }))[0] ?? null;
+      if (keys.length === 1) return (await find({ where: { [keys[0]]: id }, take: 1 }))[0] ?? null;
+
+      // Composite key: the id is an object with one value per key field.
+      const example = `{ ${keys.map((key) => `${key}: ...`).join(', ')} }`;
+      if (typeof id !== 'object' || Array.isArray(id)) {
+        throw new ValidationError(`"${table.name}" has a primary key of several fields, so get() needs an object like ${example}.`, { table: table.name });
+      }
+      const given = id as Record<string, unknown>;
+      const wrong = Object.keys(given).filter((name) => !keys.includes(name));
+      const missing = keys.filter((name) => given[name] === undefined || given[name] === null);
+      if (wrong.length > 0 || missing.length > 0) {
+        throw new ValidationError(
+          `get() on "${table.name}" needs exactly ${example}` +
+            (missing.length ? `, but ${missing.join(', ')} is missing or null` : `, but got the extra field ${wrong.join(', ')}`) +
+            '.',
+          { table: table.name, fields: missing.length ? missing : wrong },
+        );
+      }
+      return (await find({ where: Object.fromEntries(keys.map((key) => [key, given[key]])), take: 1 }))[0] ?? null;
     },
 
     list: (options: FindOptions = {}) => find(options),

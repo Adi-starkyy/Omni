@@ -77,20 +77,64 @@ await db.close();
 | `date` | `string` (`'2024-02-29'`) | `DATE` |
 | `json` | anything JSON | `JSONB` |
 | `decimal` | `string` (no precision lost) | `NUMERIC` |
+| `smallint` | `number` | `SMALLINT` |
+| `real` / `double` | `number` | `REAL` / `DOUBLE PRECISION` |
+| `time` | `string` (`'09:30:00'`) | `TIME` |
+| `datetime` | `string` (`'2024-05-01 10:00:00'`) | `TIMESTAMP` (no time zone) |
+| `interval` | `string` (`'1 year 2 mons'`) | `INTERVAL` |
+| `bytea` | `Buffer` | `BYTEA` |
+| `inet` | `string` | `INET` |
+| `enum` | one of its `values` | its own PostgreSQL enum type |
 
-**Field flags:** `primary`, `required`, `unique`, `default`, `auto`, `refersTo: 'table.field'`, `onDelete`, `min`, `max`, `oneOf`, `column`, `requiredOnCreate`.
+**Type settings:**
+
+- `{ type: 'text', length: 255 }` is `VARCHAR(255)`. Add `fixed: true` for `CHAR(n)`.
+- `{ type: 'decimal', precision: 10, scale: 2 }` is `NUMERIC(10, 2)`.
+- `array: true` makes a list: `{ type: 'text', array: true }` is `TEXT[]` and `string[]` in TypeScript. Works for text, integer, smallint, bigint, boolean, uuid, decimal, real and double. In `where`, a list field supports `=`, `!=`, `contains` (has all of these) and `overlaps` (has at least one).
+- `{ type: 'enum', values: ['draft', 'live'] }` creates a PostgreSQL enum type named `table_column` (for example `posts_status`) and narrows the TypeScript type to the values. `createTables()` creates the type first.
+- `timestamp` is `TIMESTAMPTZ`. Use `datetime` only when you really want a time without a time zone.
+- `sum` and `avg` work on smallint, integer, bigint and decimal. `min`, `max` also work on real, double, text, dates and times.
+
+**Field flags:** `primary`, `required`, `unique`, `default`, `auto`, `refersTo: 'table.field'`, `onDelete`, `min`, `max`, `oneOf`, `column`, `requiredOnCreate`, `length`, `fixed`, `precision`, `scale`, `array`, `values`.
 
 - Field `createdAt` is stored in column `created_at` (`toSnakeCase`). Use `column: 'name'` to override.
-- `primary` means "never null", just like `required`. A table can have at most one primary key.
+- `primary` means "never null", just like `required`. A table has one primary key, which can be made of several fields (see below).
 - `auto` lets the database fill the value: `uuid` (`gen_random_uuid()`), `timestamp` (`now()`), `date`, and `integer`/`bigint` (identity column).
 - `requiredOnCreate: true` leaves the column nullable in the database, but `add()` rejects a record that leaves the field out (or gives `null`), both in the TypeScript type and at runtime. It protects old rows during future migrations.
 - `onDelete` (needs `refersTo`) says what happens to this row when the row it points to is deleted:
   `'cascade'` deletes it too, `'setNull'` keeps it and clears the link (the field must not be `required`),
   `'restrict'` refuses the delete. Without `onDelete` the delete is refused (`ForeignKeyError`).
-- `min` / `max` (integer, bigint, decimal) and `oneOf` (text, integer) become a `CHECK` rule in the database.
+- `min` / `max` (any number type) and `oneOf` (text, integer) become a `CHECK` rule in the database.
   `oneOf: ['admin', 'member']` also narrows the TypeScript type to `'admin' | 'member'`. A broken rule throws `CheckError`.
   They are fixed values written in the table definition, so they are written into `CREATE TABLE` (like `default`).
+- `defaultSql: "now() + interval '7 days'"` is a default written as a SQL expression (`default` only takes plain values). It goes into `CREATE TABLE` as raw SQL, so use text you wrote yourself, never user input. It cannot be combined with `default` or `auto`, and it makes the field optional in `add()`.
 - Relations: `hasMany: { posts: { table: 'posts', key: 'userId' } }` means `posts.userId` points to `users.id`. `belongsTo: { author: { table: 'users', key: 'userId' } }` means `posts.userId` points to `users.id`. A field called `or` is not allowed.
+
+**Keys over several fields.** These are settings on the table, next to `fields`. Each needs at least two fields; for one field, use the flag on the field.
+
+```ts
+export const teamMembers = defineTable({
+  name: 'team_members',
+  fields: {
+    teamId: { type: 'uuid', refersTo: 'teams.id', onDelete: 'cascade' },
+    userId: { type: 'uuid', refersTo: 'users.id', onDelete: 'cascade' },
+    role: { type: 'text', required: true, default: 'member' },
+  },
+  primaryKey: ['teamId', 'userId'], // both fields are never null
+});
+
+export const notes = defineTable({
+  name: 'notes',
+  fields: { /* teamId, userId, slug ... */ },
+  unique: [['teamId', 'slug']], // the pair must be unique, each field alone may repeat
+  foreignKeys: [{ fields: ['teamId', 'userId'], refTable: 'team_members', refFields: ['teamId', 'userId'], onDelete: 'cascade' }],
+});
+```
+
+- With a composite primary key, `get` takes an object: `db.teamMembers.get({ teamId, userId })`.
+- `foreignKeys` entries need `refFields` that match the other table's primary key or a `unique` rule (same types, any order). This is checked in `connect()`.
+- `upsert` can use these as `on`: `{ on: ['teamId', 'userId'] }`.
+- Relations (`hasMany`, `belongsTo`) still need a single-field primary key on the table they point at.
 
 **Types.** `RowOf<T>` is what you get back: required fields are `T`, others are `T | null`. `NewRowOf<T>` is what `add` accepts: fields that are `required` with no `default`/`auto` (and every `requiredOnCreate` field) are mandatory, the rest are optional.
 

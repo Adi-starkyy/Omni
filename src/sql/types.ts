@@ -5,7 +5,7 @@ export interface Built {
   params: unknown[];
 }
 
-export const OPERATORS = ['=', '!=', '<', '<=', '>', '>=', 'like', 'ilike', 'in', 'not in', 'between'] as const;
+export const OPERATORS = ['=', '!=', '<', '<=', '>', '>=', 'like', 'ilike', 'in', 'not in', 'between', 'contains', 'overlaps'] as const;
 export type Operator = (typeof OPERATORS)[number];
 
 export type Triple = [field: string, operator: Operator, value: unknown];

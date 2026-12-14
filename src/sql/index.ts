@@ -7,4 +7,16 @@ export { buildCount, buildList } from './select.js';
 export { buildAdd, buildAddBatches, buildUpsert } from './insert.js';
 export { buildAggregate } from './aggregate.js';
 export { buildChange, buildRemove } from './modify.js';
-export { autoClause, describeRule, buildCreateTable, buildDropTable, isFieldType } from './ddl.js';
+export {
+  autoClause,
+  buildCreateEnum,
+  buildCreateTable,
+  buildDropEnum,
+  buildDropTable,
+  columnType,
+  describeRule,
+  enumTypeName,
+  enumTypesOf,
+  isFieldType,
+  modelType,
+} from './ddl.js';

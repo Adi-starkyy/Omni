@@ -1,7 +1,7 @@
 // Loading related records for `with`: one extra query per relation, joined in memory (no N+1).
 
 import { ValidationError } from '../errors/index.js';
-import { primaryKeyOf } from '../schema/define.js';
+import { primaryKeyOf } from '../schema/keys.js';
 import type { Table } from '../schema/table.js';
 import { buildList, type ListOptions } from '../sql/index.js';
 import type { Row, Runner } from './types.js';

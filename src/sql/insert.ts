@@ -1,17 +1,18 @@
 // INSERT statements, including splitting huge inputs under PostgreSQL's parameter limit.
 
 import { ValidationError } from '../errors/index.js';
+import { isKeyField, sameFields, uniqueKeysOf } from '../schema/keys.js';
 import type { Field, Table } from '../schema/table.js';
 import { checkFieldList, columnOf, getField, quoteName, selectList, toParam } from './names.js';
 import { MAX_PARAMS, type Built, type UpsertOptions } from './types.js';
 
 
 /** Must the caller provide this field when adding a record? */
-function mustProvide(field: Field): boolean {
+function mustProvide(table: Table, name: string, field: Field): boolean {
   // requiredOnCreate always means "give me a value", even though the column allows NULL.
   if (field.requiredOnCreate) return true;
-  if (field.auto || field.default !== undefined) return false;
-  return Boolean(field.required || field.primary);
+  if (field.auto || field.default !== undefined || field.defaultSql !== undefined) return false;
+  return Boolean(field.required || isKeyField(table, name));
 }
 
 /** Check one record before it goes anywhere near the database. */
@@ -23,7 +24,7 @@ function checkNewRecord(table: Table, record: unknown, position: string): void {
   for (const name of Object.keys(given)) getField(table, name);
 
   for (const [name, field] of Object.entries(table.fields)) {
-    if (!mustProvide(field)) continue;
+    if (!mustProvide(table, name, field)) continue;
     if (given[name] === undefined || given[name] === null) {
       const why = field.requiredOnCreate
         ? 'it is marked requiredOnCreate, so every new record must give it a value'
@@ -69,10 +70,10 @@ export function buildAdd(table: Table, records: Record<string, unknown>[], confl
 /** Insert the record, or update the existing one when `on` finds a match. */
 export function buildUpsert(table: Table, record: Record<string, unknown>, options: UpsertOptions): Built {
   const on = checkFieldList(table, 'on', options?.on);
-  if (on.length === 1 && !table.fields[on[0]].primary && !table.fields[on[0]].unique) {
+  if (!uniqueKeysOf(table).some((key) => sameFields(key, on))) {
     throw new ValidationError(
-      `Cannot upsert into "${table.name}": "${on[0]}" is not the primary key or unique, so the database cannot tell when a record already exists.`,
-      { table: table.name, fields: [on[0]] },
+      `Cannot upsert into "${table.name}": [${on.join(', ')}] is not the primary key or unique, so the database cannot tell when a record already exists.`,
+      { table: table.name, fields: on },
     );
   }
 

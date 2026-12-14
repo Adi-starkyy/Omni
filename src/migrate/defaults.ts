@@ -6,6 +6,36 @@
 const CAST_LITERAL = /^('(?:[^']|'')*')(?:::[a-z_][a-z0-9_ ]*(?:\([\d, ]+\))?(?:\[\])?)+$/i;
 const QUOTED_NUMBER = /^'-?\d+(?:\.\d+)?'$/;
 
+/** PostgreSQL's long type names, written the short way the model uses: `timestamptz`, `varchar(20)`, `text[]`. */
+export function normalizeType(type: string): string {
+  return type
+    .replace('timestamp with time zone', 'timestamptz')
+    .replace('timestamp without time zone', 'timestamp')
+    .replace('time without time zone', 'time')
+    .replace('character varying', 'varchar')
+    .replace(/^character(?=[([]|$)/, 'char');
+}
+
+export interface ParsedType {
+  /** The type name without its arguments or brackets: 'varchar', 'numeric', 'double precision'. */
+  name: string;
+  /** The numbers in brackets: [255] for varchar(255), [10, 2] for numeric(10,2), [] for none. */
+  args: number[];
+  /** True for a list type such as text[]. */
+  array: boolean;
+}
+
+/** Splits a model type such as `numeric(10,2)` or `varchar(255)[]` into its parts, so two types can be compared. */
+export function parseType(type: string): ParsedType {
+  const match = /^([a-z_][a-z0-9_ ]*?)(?:\((\d+(?:\s*,\s*\d+)*)\))?(\[\])?$/i.exec(type.trim());
+  if (!match) return { name: type.trim(), args: [], array: false };
+  return {
+    name: match[1],
+    args: match[2] ? match[2].split(',').map((n) => Number(n.trim())) : [],
+    array: match[3] !== undefined,
+  };
+}
+
 /** Same JSON, same text: keys sorted, no whitespace. jsonb does not keep key order, so neither do we. */
 export function canonicalJson(value: unknown): string {
   return JSON.stringify(sortKeys(value));

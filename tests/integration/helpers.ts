@@ -19,6 +19,9 @@ export function useDatabase(): void {
   });
 
   beforeEach(async () => {
+    await db.gadgets.remove({ everything: true });
+    await db.memberNotes.remove({ everything: true });
+    await db.teamMembers.remove({ everything: true });
     await db.posts.remove({ everything: true });
     await db.users.remove({ everything: true });
     await db.notes.remove({ everything: true });

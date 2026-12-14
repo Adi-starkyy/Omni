@@ -1,5 +1,5 @@
 export { defineTable } from './schema/define.js';
-export type { Field, FieldType, OnDelete, Relation, Table } from './schema/table.js';
+export type { Field, FieldType, ForeignKey, OnDelete, Relation, Table } from './schema/table.js';
 export { connect } from './client/connect.js';
 export type { ConnectSettings } from './client/connect.js';
 export { toSnakeCase } from './sql/index.js';

@@ -10,8 +10,9 @@ import { buildWhere } from './where.js';
 export const AGGREGATE_FUNCTIONS = ['count', 'sum', 'avg', 'min', 'max'] as const;
 type AggregateFunction = (typeof AGGREGATE_FUNCTIONS)[number];
 
-const NUMBERS: FieldType[] = ['integer', 'bigint', 'decimal'];
-const ORDERED: FieldType[] = [...NUMBERS, 'text', 'timestamp', 'date'];
+// sum and avg of these give exact text results. real and double are left out: PostgreSQL returns them as floats.
+const NUMBERS: FieldType[] = ['smallint', 'integer', 'bigint', 'decimal'];
+const ORDERED: FieldType[] = [...NUMBERS, 'real', 'double', 'text', 'timestamp', 'datetime', 'date', 'time'];
 
 /** The SQL for one calculation, such as SUM("total"). */
 function calculation(table: Table, name: string, spec: AggregateSpec): string {

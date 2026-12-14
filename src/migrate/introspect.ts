@@ -1,4 +1,4 @@
-import { normalizeDefault } from './defaults.js';
+import { normalizeDefault, normalizeType } from './defaults.js';
 import type { ColumnModel, ReferentialAction, SchemaModel, TableModel } from './model.js';
 
 /** Anything that runs a query with bound parameters. `db.sql` fits. */
@@ -11,7 +11,8 @@ const COLUMNS_SQL = `
          format_type(a.atttypid, a.atttypmod) AS type,
          a.attnotnull AS not_null,
          a.attidentity IN ('a', 'd') AS identity,
-         pg_get_expr(d.adbin, d.adrelid) AS default_expr
+         pg_get_expr(d.adbin, d.adrelid) AS default_expr,
+         (SELECT array_agg(e.enumlabel::text ORDER BY e.enumsortorder) FROM pg_enum e WHERE e.enumtypid = a.atttypid) AS enum_values
     FROM pg_attribute a
     JOIN pg_class c ON c.oid = a.attrelid
     JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -52,6 +53,8 @@ interface ColumnRow {
   not_null: boolean;
   identity: boolean;
   default_expr: string | null;
+  /** The labels of an enum column, in order. Null for every other type. */
+  enum_values?: string[] | null;
 }
 
 interface ConstraintRow {
@@ -62,11 +65,6 @@ interface ConstraintRow {
   ref_columns: string[] | null;
   on_delete: string;
 }
-
-const TYPE_ALIASES: Record<string, string> = {
-  'timestamp with time zone': 'timestamptz',
-  'timestamp without time zone': 'timestamp',
-};
 
 const DELETE_ACTIONS: Record<string, ReferentialAction> = {
   a: 'no action',
@@ -112,12 +110,13 @@ export async function introspect(query: QueryFn, schema = 'public'): Promise<Sch
 }
 
 function columnModel(row: ColumnRow): ColumnModel {
-  const type = TYPE_ALIASES[row.type] ?? row.type;
+  const type = normalizeType(row.type);
   return {
     name: row.column_name,
     type,
     nullable: !row.not_null,
     default: normalizeDefault(type, row.default_expr),
     identity: row.identity,
+    ...(row.enum_values ? { enumValues: row.enum_values } : {}),
   };
 }

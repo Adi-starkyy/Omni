@@ -1,7 +1,7 @@
 // connect(): registers the tables and builds the `db` object.
 
 import type { Table } from '../schema/table.js';
-import { buildCreateTable, buildDropTable } from '../sql/index.js';
+import { buildCreateEnum, buildCreateTable, buildDropEnum, buildDropTable, enumTypesOf } from '../sql/index.js';
 import type { Db } from '../types/index.js';
 import { checkRegistry, sortByReferences } from './registry.js';
 import { createDatabase, type LogFunction } from './runner.js';
@@ -34,6 +34,11 @@ export function connect<const Tables extends Record<string, Table>>(
     // definitions with the live database and previews the SQL first.
     db.createTables = () =>
       runner.transaction(async (r) => {
+        // Enum types first: a column cannot use a type that does not exist yet.
+        for (const type of enumTypesOf(tableList)) {
+          const exists = await r.run('SELECT 1 FROM pg_type WHERE typname = $1', [type.name]);
+          if (exists.rows.length === 0) await r.run(buildCreateEnum(type).sql, []);
+        }
         for (const table of sortByReferences(tableList)) {
           const { sql, params } = buildCreateTable(table, tableList);
           await r.run(sql, params);
@@ -45,6 +50,7 @@ export function connect<const Tables extends Record<string, Table>>(
           const { sql, params } = buildDropTable(table);
           await r.run(sql, params);
         }
+        for (const type of enumTypesOf(tableList)) await r.run(buildDropEnum(type).sql, []);
       });
 
     db.transaction = (fn: (t: Row) => Promise<unknown>) => runner.transaction((inner) => fn(makeDb(inner, true)));

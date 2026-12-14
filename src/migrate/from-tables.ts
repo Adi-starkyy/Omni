@@ -1,5 +1,6 @@
+import { isKeyField } from '../schema/keys.js';
 import type { Field, OnDelete, Table } from '../schema/table.js';
-import { AUTO_EXPRESSIONS, SQL_TYPES, defaultLiteral, isIdentity, resolveReference } from '../sql/ddl.js';
+import { AUTO_EXPRESSIONS, defaultLiteral, isIdentity, modelType, referencedColumns, resolveReference } from '../sql/ddl.js';
 import { columnOf } from '../sql/names.js';
 import { jsonLiteral } from './defaults.js';
 import type { ColumnModel, ForeignKeyModel, ReferentialAction, SchemaModel, TableModel } from './model.js';
@@ -21,28 +22,45 @@ function tableModel(table: Table, allTables: Table[]): TableModel {
   const fields = Object.entries(table.fields);
   const columnsWhere = (flag: (field: Field) => boolean) =>
     fields.filter(([, field]) => flag(field)).map(([name]) => columnOf(table, name));
+  const columnsOfFields = (names: readonly string[]) => names.map((name) => columnOf(table, name));
+
+  const primaryKey = table.primaryKey?.length ? columnsOfFields(table.primaryKey) : columnsWhere((field) => field.primary === true);
 
   return {
     name: table.name,
     columns: fields.map(([name, field]) => columnModel(table, name, field)),
-    primaryKey: columnsWhere((field) => field.primary === true),
-    unique: columnsWhere((field) => field.unique === true).map((column) => [column]),
-    foreignKeys: fields.flatMap(([name, field]) => (field.refersTo ? [foreignKey(table, name, field, allTables)] : [])),
+    primaryKey,
+    unique: [...columnsWhere((field) => field.unique === true).map((column) => [column]), ...(table.unique ?? []).map(columnsOfFields)],
+    foreignKeys: [
+      ...fields.flatMap(([name, field]) => (field.refersTo ? [foreignKey(table, name, field, allTables)] : [])),
+      ...(table.foreignKeys ?? []).map(
+        (key): ForeignKeyModel => ({
+          columns: columnsOfFields(key.fields),
+          refTable: key.refTable,
+          refColumns: referencedColumns(key, allTables),
+          onDelete: key.onDelete ? DELETE_ACTIONS[key.onDelete] : 'no action',
+        }),
+      ),
+    ],
   };
 }
 
 function columnModel(table: Table, name: string, field: Field): ColumnModel {
   return {
     name: columnOf(table, name),
-    type: SQL_TYPES[field.type].toLowerCase(),
-    nullable: !field.required && !field.primary,
+    type: modelType(table, name),
+    nullable: !field.required && !isKeyField(table, name),
     default: defaultExpression(table.name, name, field),
     identity: isIdentity(field),
+    ...(field.type === 'enum' ? { enumValues: [...(field.values ?? [])] } : {}),
   };
 }
 
+// An expression written in defaultSql is kept as written. PostgreSQL prints expressions in its own
+// style (extra brackets, added casts), so a complex one can look different when read back.
 function defaultExpression(tableName: string, fieldName: string, field: Field): string | null {
   if (field.auto) return AUTO_EXPRESSIONS[field.type] ?? null;
+  if (field.defaultSql !== undefined) return field.defaultSql.trim();
   if (field.default === undefined) return null;
   if (typeof field.default === 'boolean') return String(field.default);
   if (field.type === 'json') return jsonLiteral(field.default);

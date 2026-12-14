@@ -29,7 +29,7 @@ describe('defineTable checks for onDelete, min, max and oneOf', () => {
   });
 
   it('min and max need numbers on a numeric field, in the right order', () => {
-    expect(() => defineTable({ name: 't', fields: { a: { type: 'text', min: 1 } } })).toThrow(/only work for integer/);
+    expect(() => defineTable({ name: 't', fields: { a: { type: 'text', min: 1 } } })).toThrow(/only work for smallint, integer, bigint, decimal, real and double/);
     expect(field({ min: 'x' })).toThrow(/must be a number/);
     expect(field({ min: 10, max: 5 })).toThrow(/bigger than/);
     expect(field({ min: 0, max: 5 })).not.toThrow();

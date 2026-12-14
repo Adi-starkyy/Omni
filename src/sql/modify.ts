@@ -7,7 +7,7 @@ import type { Built, ChangeOptions, RemoveOptions } from './types.js';
 import { buildWhere, isEmptyWhere } from './where.js';
 
 
-const NUMERIC_TYPES = ['integer', 'bigint', 'decimal'];
+const NUMERIC_TYPES = ['smallint', 'integer', 'bigint', 'decimal', 'real', 'double'];
 const NUMBER_TEXT = /^-?\d+(\.\d+)?$/;
 
 /** `{ increment: 1 }` or `{ decrement: 1 }` on a number field, as the sign and amount. Null for a plain value. */
@@ -24,12 +24,12 @@ function deltaOf(table: Table, name: string, type: string, value: unknown): { si
   const amount = (value as Record<string, unknown>)[key];
   const valid =
     typeof amount === 'number'
-      ? type === 'integer'
+      ? type === 'integer' || type === 'smallint' || type === 'bigint'
         ? Number.isSafeInteger(amount)
         : Number.isFinite(amount)
       : typeof amount === 'string' && NUMBER_TEXT.test(amount);
   if (!valid) {
-    throw new ValidationError(`Cannot change "${table.name}.${name}": "${key}" needs a number${type === 'integer' ? ' without decimals' : ''}.`, {
+    throw new ValidationError(`Cannot change "${table.name}.${name}": "${key}" needs a number${type === 'integer' || type === 'smallint' ? ' without decimals' : ''}.`, {
       table: table.name,
       fields: [name],
     });

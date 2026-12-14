@@ -38,7 +38,7 @@ type WhereOrEverything<T extends Table> = { where: Where<FieldName<T>>; everythi
 export type Delta = { increment: number | string } | { decrement: number | string };
 
 type ChangeValues<T extends Table> = {
-  [K in keyof T['fields']]?: RowOf<T>[K] | (T['fields'][K] extends { type: 'integer' | 'bigint' | 'decimal' } ? Delta : never);
+  [K in keyof T['fields']]?: RowOf<T>[K] | (T['fields'][K] extends { type: DeltaType; array?: undefined } ? Delta : never);
 };
 
 export type ChangeOptions<T extends Table> = WhereOrEverything<T> & { set: ChangeValues<T> };
@@ -54,8 +54,12 @@ export interface UpsertOptions<T extends Table> {
   update?: readonly FieldName<T>[];
 }
 
+// increment and decrement work on these. sum and avg only on the exact ones (real and double come back as floats).
+type DeltaType = 'smallint' | 'integer' | 'bigint' | 'decimal' | 'real' | 'double';
+type ExactNumberType = 'smallint' | 'integer' | 'bigint' | 'decimal';
+
 type NumberFieldName<T extends Table> = {
-  [K in FieldName<T>]: T['fields'][K] extends { type: 'integer' | 'bigint' | 'decimal' } ? K : never;
+  [K in FieldName<T>]: T['fields'][K] extends { type: ExactNumberType; array?: undefined } ? K : never;
 }[FieldName<T>];
 
 /** ['count'], ['count', field], ['sum' | 'avg', numberField], ['min' | 'max', field] */
@@ -106,7 +110,10 @@ type PrimaryField<T extends Table> = {
   [K in keyof T['fields']]: T['fields'][K] extends { primary: true } ? K : never;
 }[keyof T['fields']];
 
-export type PrimaryKeyOf<T extends Table> = TypeMap[T['fields'][PrimaryField<T>]['type']];
+// A single-field key is just its value; a composite key is an object with one value per key field.
+export type PrimaryKeyOf<T extends Table> = T extends { primaryKey: readonly (infer P)[] }
+  ? Simplify<Pick<RowOf<T>, P & keyof RowOf<T>>>
+  : TypeMap[T['fields'][PrimaryField<T>]['type']];
 
 export interface TableApi<T extends Table, Tables extends Registry> {
   /** Insert one record. Returns what was saved. */

@@ -51,7 +51,7 @@ describe('introspect against PostgreSQL', () => {
         { name: 'id', type: 'integer', nullable: false, default: `nextval('introspect_extra_id_seq'::regclass)`, identity: false },
         { name: 'qty', type: 'integer', nullable: false, default: '-1', identity: false },
         { name: 'meta', type: 'jsonb', nullable: true, default: `'{"a":1,"b":2}'`, identity: false },
-        { name: 'label', type: 'character varying(255)', nullable: true, default: `'x'`, identity: false },
+        { name: 'label', type: 'varchar(255)', nullable: true, default: `'x'`, identity: false },
         { name: 'price', type: 'numeric(10,2)', nullable: true, default: null, identity: false },
         { name: 'a', type: 'text', nullable: true, default: null, identity: false },
         { name: 'b', type: 'text', nullable: true, default: null, identity: false },

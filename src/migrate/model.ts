@@ -9,13 +9,15 @@ export type ReferentialAction = 'no action' | 'restrict' | 'cascade' | 'set null
 
 export interface ColumnModel {
   name: string;
-  /** Lower-case PostgreSQL type name, e.g. 'text' or 'timestamptz'. */
+  /** Lower-case PostgreSQL type name, e.g. 'text', 'varchar(255)', 'numeric(10,2)', 'text[]' or 'timestamptz'. */
   type: string;
   nullable: boolean;
   /** The default expression as PostgreSQL prints it, without type casts: `now()`, `'member'`, `true`. */
   default: string | null;
   /** True for GENERATED ... AS IDENTITY columns. These have no default expression. */
   identity: boolean;
+  /** For an enum column: its allowed values, in order. Left out for every other type. */
+  enumValues?: string[];
 }
 
 export interface ForeignKeyModel {
