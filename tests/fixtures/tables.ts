@@ -75,4 +75,16 @@ export const members = defineTable({
   },
 });
 
-export const allTables = { users, posts, notes, bulk, teams, members };
+// For aggregates and increment: a text field to group by and number fields to add up.
+export const orders = defineTable({
+  name: 'orders',
+  fields: {
+    id: { type: 'integer', primary: true, auto: true },
+    status: { type: 'text', required: true },
+    total: { type: 'decimal', required: true },
+    qty: { type: 'integer', required: true, default: 1 },
+    placedOn: { type: 'date' },
+  },
+});
+
+export const allTables = { users, posts, notes, bulk, teams, members, orders };

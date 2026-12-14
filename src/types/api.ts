@@ -6,7 +6,7 @@ import type { Sort, Where } from './query.js';
 import type { Registry, RelationName, WithRelations } from './relations.js';
 import type { FieldName, NewRowOf, RowOf, TypeMap } from './row.js';
 
-export interface ListOptions<T extends Table, W extends string = never> {
+export interface ListOptions<T extends Table, W extends string = never, S extends string = FieldName<T>> {
   where?: Where<FieldName<T>>;
   sort?: Sort<FieldName<T>>;
   /** LIMIT: how many records to return. */
@@ -15,17 +15,81 @@ export interface ListOptions<T extends Table, W extends string = never> {
   skip?: number;
   /** Related records to load, using one extra query per relation. */
   with?: readonly W[];
+  /** Load only these fields. Cannot be combined with `with`. */
+  select?: readonly S[];
+  /** Drop duplicate rows. Compares the fields you selected. */
+  distinct?: boolean;
+  /** Keep the matching rows locked until the transaction ends. Use it inside db.transaction. */
+  lock?: 'update' | 'share';
 }
+
+type Simplify<T> = { [K in keyof T]: T[K] } & {};
+
+// With `select` you get just those fields; without it, the whole row plus the relations asked for.
+type Loaded<T extends Table, Tables extends Registry, W extends string, S extends string> = [S] extends [never]
+  ? WithRelations<T, Tables, W>
+  : Simplify<Pick<RowOf<T>, S & keyof RowOf<T>>>;
 
 // change/remove need EITHER a where OR `everything: true`. TypeScript enforces
 // it here; a runtime check in sql.ts enforces it for plain JavaScript too.
 type WhereOrEverything<T extends Table> = { where: Where<FieldName<T>>; everything?: undefined } | { everything: true; where?: undefined };
 
-export type ChangeOptions<T extends Table> = WhereOrEverything<T> & { set: Partial<RowOf<T>> };
+/** For number fields: change the value in the database, e.g. `{ increment: 1 }`. */
+export type Delta = { increment: number | string } | { decrement: number | string };
+
+type ChangeValues<T extends Table> = {
+  [K in keyof T['fields']]?: RowOf<T>[K] | (T['fields'][K] extends { type: 'integer' | 'bigint' | 'decimal' } ? Delta : never);
+};
+
+export type ChangeOptions<T extends Table> = WhereOrEverything<T> & { set: ChangeValues<T> };
 export type RemoveOptions<T extends Table> = WhereOrEverything<T>;
 export interface CountOptions<T extends Table> {
   where?: Where<FieldName<T>>;
 }
+
+export interface UpsertOptions<T extends Table> {
+  /** The fields that decide "already exists": the primary key or a unique field. */
+  on: readonly FieldName<T>[];
+  /** Fields to overwrite when the record exists. Default: every field you gave, except `on`. */
+  update?: readonly FieldName<T>[];
+}
+
+type NumberFieldName<T extends Table> = {
+  [K in FieldName<T>]: T['fields'][K] extends { type: 'integer' | 'bigint' | 'decimal' } ? K : never;
+}[FieldName<T>];
+
+/** ['count'], ['count', field], ['sum' | 'avg', numberField], ['min' | 'max', field] */
+export type AggregateSpec<T extends Table> =
+  | readonly ['count']
+  | readonly ['count', FieldName<T>]
+  | readonly ['sum' | 'avg', NumberFieldName<T>]
+  | readonly ['min' | 'max', FieldName<T>];
+
+export interface AggregateOptions<T extends Table, G extends string, C extends Record<string, AggregateSpec<T>>> {
+  where?: Where<FieldName<T>>;
+  /** One result row per distinct combination of these fields. */
+  groupBy?: readonly G[];
+  /** Result name -> calculation, for example `{ revenue: ['sum', 'total'] }`. */
+  compute: C;
+  /** Sort by a groupBy field or a result name. NoInfer: a wrong name here must be an error, not widen `G`. */
+  sort?: NoInfer<Sort<G | (keyof C & string)>>;
+  take?: number;
+  skip?: number;
+}
+
+// count is a number; sum and avg are text (like decimal, so no precision is lost); min and max keep the field's type.
+// A group over no rows has no value, hence the `| null`.
+type AggregateValue<T extends Table, S> = S extends readonly ['count', ...unknown[]]
+  ? number
+  : S extends readonly ['sum' | 'avg', unknown]
+    ? string | null
+    : S extends readonly ['min' | 'max', infer F extends FieldName<T>]
+      ? RowOf<T>[F] | null
+      : never;
+
+export type AggregateRow<T extends Table, G extends string, C extends Record<string, AggregateSpec<T>>> = Simplify<
+  Pick<RowOf<T>, G & keyof RowOf<T>> & { -readonly [A in keyof C]: AggregateValue<T, C[A]> }
+>;
 
 /** What explain() accepts for each kind of query. */
 export interface ExplainArgs<T extends Table> {
@@ -35,6 +99,7 @@ export interface ExplainArgs<T extends Table> {
   change: ChangeOptions<T>;
   remove: RemoveOptions<T>;
   count: CountOptions<T>;
+  aggregate: AggregateOptions<T, FieldName<T>, Record<string, AggregateSpec<T>>>;
 }
 
 type PrimaryField<T extends Table> = {
@@ -50,8 +115,18 @@ export interface TableApi<T extends Table, Tables extends Registry> {
   addMany(records: NewRowOf<T>[]): Promise<RowOf<T>[]>;
   /** One record by primary key, or null. */
   get(id: PrimaryKeyOf<T>): Promise<RowOf<T> | null>;
-  list<W extends RelationName<T> = never>(options?: ListOptions<T, W>): Promise<WithRelations<T, Tables, W>[]>;
-  first<W extends RelationName<T> = never>(options?: ListOptions<T, W>): Promise<WithRelations<T, Tables, W> | null>;
+  list<W extends RelationName<T> = never, S extends FieldName<T> = never>(
+    options?: ListOptions<T, W, S>,
+  ): Promise<Loaded<T, Tables, W, S>[]>;
+  first<W extends RelationName<T> = never, S extends FieldName<T> = never>(
+    options?: ListOptions<T, W, S>,
+  ): Promise<Loaded<T, Tables, W, S> | null>;
+  /** Insert the record, or update the existing one when `on` matches. Returns the saved record. */
+  upsert(record: NewRowOf<T>, options: UpsertOptions<T>): Promise<RowOf<T>>;
+  /** Totals, averages, smallest and largest values, optionally per group. */
+  aggregate<const C extends Record<string, AggregateSpec<T>>, G extends FieldName<T> = never>(
+    options: AggregateOptions<T, G, C>,
+  ): Promise<AggregateRow<T, G, C>[]>;
   /** Update matching records. Returns the updated records. */
   change(options: ChangeOptions<T>): Promise<RowOf<T>[]>;
   /** Delete matching records. Returns how many were removed. */

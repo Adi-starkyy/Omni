@@ -2,8 +2,8 @@
 
 import { ValidationError } from '../errors/index.js';
 import type { Field, Table } from '../schema/table.js';
-import { columnOf, getField, quoteName, selectList, toParam } from './names.js';
-import { MAX_PARAMS, type Built } from './types.js';
+import { checkFieldList, columnOf, getField, quoteName, selectList, toParam } from './names.js';
+import { MAX_PARAMS, type Built, type UpsertOptions } from './types.js';
 
 
 /** Must the caller provide this field when adding a record? */
@@ -36,8 +36,8 @@ function checkNewRecord(table: Table, record: unknown, position: string): void {
   }
 }
 
-/** One INSERT statement for these records. For huge inputs use buildAddBatches(). */
-export function buildAdd(table: Table, records: Record<string, unknown>[]): Built {
+/** One INSERT statement for these records. For huge inputs use buildAddBatches(). `conflict` is an optional ON CONFLICT clause. */
+export function buildAdd(table: Table, records: Record<string, unknown>[], conflict = ''): Built {
   if (!Array.isArray(records) || records.length === 0) {
     throw new ValidationError(`Cannot add to "${table.name}": addMany needs at least one record, but got an empty list.`, {
       table: table.name,
@@ -62,8 +62,31 @@ export function buildAdd(table: Table, records: Record<string, unknown>[]): Buil
   });
 
   const columns = names.map((name) => quoteName(columnOf(table, name))).join(', ');
-  const sql = `INSERT INTO ${quoteName(table.name)} (${columns}) VALUES ${rows.join(', ')} RETURNING ${selectList(table)}`;
+  const sql = `INSERT INTO ${quoteName(table.name)} (${columns}) VALUES ${rows.join(', ')}${conflict ? ` ${conflict}` : ''} RETURNING ${selectList(table)}`;
   return { sql, params };
+}
+
+/** Insert the record, or update the existing one when `on` finds a match. */
+export function buildUpsert(table: Table, record: Record<string, unknown>, options: UpsertOptions): Built {
+  const on = checkFieldList(table, 'on', options?.on);
+  if (on.length === 1 && !table.fields[on[0]].primary && !table.fields[on[0]].unique) {
+    throw new ValidationError(
+      `Cannot upsert into "${table.name}": "${on[0]}" is not the primary key or unique, so the database cannot tell when a record already exists.`,
+      { table: table.name, fields: [on[0]] },
+    );
+  }
+
+  const given = record !== null && typeof record === 'object' ? record : {}; // buildAdd reports a bad record
+  const update =
+    options.update === undefined
+      ? Object.keys(table.fields).filter((name) => given[name] !== undefined && !on.includes(name))
+      : checkFieldList(table, 'update', options.update);
+  // Nothing to change: touch the key anyway, so the existing row still comes back.
+  const targets = update.length > 0 ? update : [on[0]];
+
+  const column = (name: string) => quoteName(columnOf(table, name));
+  const assignments = targets.map((name) => `${column(name)} = EXCLUDED.${column(name)}`).join(', ');
+  return buildAdd(table, [record], `ON CONFLICT (${on.map(column).join(', ')}) DO UPDATE SET ${assignments}`);
 }
 
 /** Split a big list of records into several INSERTs that each stay under the parameter limit. */

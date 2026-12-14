@@ -26,4 +26,8 @@ export type {
   ChangeOptions,
   RemoveOptions,
   CountOptions,
+  UpsertOptions,
+  AggregateOptions,
+  AggregateRow,
+  Delta,
 } from './types/index.js';

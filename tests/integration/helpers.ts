@@ -25,6 +25,7 @@ export function useDatabase(): void {
     await db.bulk.remove({ everything: true });
     await db.members.remove({ everything: true });
     await db.teams.remove({ everything: true });
+    await db.orders.remove({ everything: true });
     log.length = 0;
   });
 

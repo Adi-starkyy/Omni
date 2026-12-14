@@ -44,13 +44,29 @@ export function getField(table: Table, name: unknown): Field {
 }
 
 /** `"created_at" AS "createdAt"`, so rows come back with field names. */
-export function selectList(table: Table): string {
-  return Object.keys(table.fields)
+export function selectList(table: Table, fields: string[] = Object.keys(table.fields)): string {
+  return fields
     .map((field) => {
       const column = columnOf(table, field);
       return column === field ? quoteName(column) : `${quoteName(column)} AS ${quoteName(field)}`;
     })
     .join(', ');
+}
+
+/** A non-empty list of real field names with no repeats. Used by select, groupBy and upsert. */
+export function checkFieldList(table: Table, label: string, names: unknown): string[] {
+  if (!Array.isArray(names) || names.length === 0) {
+    throw new ValidationError(`"${label}" for "${table.name}" must be a list with at least one field.`, { table: table.name });
+  }
+  const seen = new Set<string>();
+  for (const name of names) {
+    getField(table, name);
+    if (seen.has(name)) {
+      throw new ValidationError(`"${label}" for "${table.name}" lists "${name}" more than once.`, { table: table.name, fields: [name] });
+    }
+    seen.add(name);
+  }
+  return names;
 }
 
 /** Turn a JS value into a bound parameter. JSON columns need JSON text (pg would turn arrays into PG arrays). */

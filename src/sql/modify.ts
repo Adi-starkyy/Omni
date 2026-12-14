@@ -7,6 +7,36 @@ import type { Built, ChangeOptions, RemoveOptions } from './types.js';
 import { buildWhere, isEmptyWhere } from './where.js';
 
 
+const NUMERIC_TYPES = ['integer', 'bigint', 'decimal'];
+const NUMBER_TEXT = /^-?\d+(\.\d+)?$/;
+
+/** `{ increment: 1 }` or `{ decrement: 1 }` on a number field, as the sign and amount. Null for a plain value. */
+function deltaOf(table: Table, name: string, type: string, value: unknown): { sign: '+' | '-'; amount: number | string } | null {
+  if (!NUMERIC_TYPES.includes(type) || value === null || typeof value !== 'object') return null;
+  const keys = Object.keys(value);
+  const key = keys[0];
+  if (keys.length !== 1 || (key !== 'increment' && key !== 'decrement')) {
+    throw new ValidationError(`Cannot change "${table.name}.${name}": use a number, or { increment: n } / { decrement: n }.`, {
+      table: table.name,
+      fields: [name],
+    });
+  }
+  const amount = (value as Record<string, unknown>)[key];
+  const valid =
+    typeof amount === 'number'
+      ? type === 'integer'
+        ? Number.isSafeInteger(amount)
+        : Number.isFinite(amount)
+      : typeof amount === 'string' && NUMBER_TEXT.test(amount);
+  if (!valid) {
+    throw new ValidationError(`Cannot change "${table.name}.${name}": "${key}" needs a number${type === 'integer' ? ' without decimals' : ''}.`, {
+      table: table.name,
+      fields: [name],
+    });
+  }
+  return { sign: key === 'increment' ? '+' : '-', amount: amount as number | string };
+}
+
 /** The safety check shared by change and remove. */
 function checkNotEverything(table: Table, action: string, options: RemoveOptions): void {
   const noCondition = isEmptyWhere(options.where);
@@ -44,8 +74,14 @@ export function buildChange(table: Table, options: ChangeOptions): Built {
         fields: [name],
       });
     }
+    const column = quoteName(columnOf(table, name));
+    const delta = deltaOf(table, name, field.type, value);
+    if (delta) {
+      params.push(delta.amount);
+      return `${column} = ${column} ${delta.sign} $${params.length}`; // done in the database, so two changes at once cannot overwrite each other
+    }
     params.push(toParam(field, value));
-    return `${quoteName(columnOf(table, name))} = $${params.length}`;
+    return `${column} = $${params.length}`;
   });
 
   // The where placeholders continue after the set placeholders.

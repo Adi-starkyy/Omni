@@ -6,15 +6,19 @@ import type { Table } from '../schema/table.js';
 import {
   buildAdd,
   buildAddBatches,
+  buildAggregate,
   buildChange,
   buildCount,
   buildList,
   buildRemove,
+  buildUpsert,
+  type AggregateOptions,
   type Built,
   type ChangeOptions,
   type CountOptions,
   type ListOptions,
   type RemoveOptions,
+  type UpsertOptions,
 } from '../sql/index.js';
 import { attachRelation, checkRelations } from './relations.js';
 import type { Row, Runner } from './types.js';
@@ -28,6 +32,11 @@ export function makeTableApi(table: Table, allTables: Table[], runner: Runner) {
   async function find(options: FindOptions): Promise<Row[]> {
     const { with: relations = [], ...listOptions } = options;
     checkRelations(table, relations); // fail before running anything
+    if (relations.length > 0 && listOptions.select !== undefined) {
+      throw new ValidationError(`list/first on "${table.name}": "select" cannot be combined with "with", because relations need the full record.`, {
+        table: table.name,
+      });
+    }
     const { sql, params } = buildList(table, listOptions);
     const { rows } = await runner.run(sql, params);
     for (const name of relations) await attachRelation(table, name, rows, runner, allTables);
@@ -70,6 +79,22 @@ export function makeTableApi(table: Table, allTables: Table[], runner: Runner) {
       return (await find({ ...options, take: 1 }))[0] ?? null;
     },
 
+    async upsert(record: Row, options: UpsertOptions) {
+      const { sql, params } = buildUpsert(table, record, options);
+      return (await runner.run(sql, params)).rows[0];
+    },
+
+    async aggregate(options: AggregateOptions) {
+      const { sql, params } = buildAggregate(table, options); // validates before anything runs
+      const { rows } = await runner.run(sql, params);
+      // COUNT comes back as text, like in count(). sum and avg stay text on purpose.
+      const counts = Object.entries(options.compute)
+        .filter(([, spec]) => spec[0] === 'count')
+        .map(([name]) => name);
+      for (const row of rows) for (const name of counts) row[name] = Number(row[name]);
+      return rows;
+    },
+
     async change(options: ChangeOptions) {
       const { sql, params } = buildChange(table, options);
       return (await runner.run(sql, params)).rows;
@@ -99,8 +124,10 @@ export function makeTableApi(table: Table, allTables: Table[], runner: Runner) {
           return buildRemove(table, options);
         case 'count':
           return buildCount(table, options);
+        case 'aggregate':
+          return buildAggregate(table, options);
         default:
-          throw new ValidationError(`explain() does not know "${kind}". Use add, list, first, change, remove or count.`, { table: table.name });
+          throw new ValidationError(`explain() does not know "${kind}". Use add, list, first, change, remove, count or aggregate.`, { table: table.name });
       }
     },
   };

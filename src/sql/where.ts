@@ -130,6 +130,14 @@ function buildTest(
         throw new ValidationError(`The ${where} needs a text pattern for "${operator}".`, { table: table.name, fields: [fieldName] });
       }
       return `${column} ${operator.toUpperCase()} ${bind(value)}`;
+    case 'between':
+      if (!Array.isArray(value) || value.length !== 2 || value.some((end) => end === null || end === undefined)) {
+        throw new ValidationError(`The ${where} needs [low, high] for "between", and neither end can be null.`, {
+          table: table.name,
+          fields: [fieldName],
+        });
+      }
+      return `${column} BETWEEN ${bind(toParam(field, value[0]))} AND ${bind(toParam(field, value[1]))}`;
     case 'in':
     case 'not in':
       if (!Array.isArray(value)) {
