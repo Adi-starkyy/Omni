@@ -1,6 +1,6 @@
 {
   "name": "@adi-starkyy/omniorm",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "A small, safe, typed ORM for PostgreSQL. Tables are plain objects; values are always bound parameters.",
   "keywords": [
     "orm",
