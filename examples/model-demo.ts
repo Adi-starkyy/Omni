@@ -14,7 +14,7 @@ const users = defineTable({
   },
 });
 
-const url = process.env.DATABASE_URL ?? 'postgres://postgres:postgres@localhost:5433/safeorm_test';
+const url = process.env.DATABASE_URL ?? 'postgres://postgres:postgres@localhost:15433/safeorm_test';
 const db = connect(url, { users });
 
 const show = (title: string, value: unknown) => console.log(`\n--- ${title}\n${JSON.stringify(value, null, 2)}`);

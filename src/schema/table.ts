@@ -62,6 +62,11 @@ export interface Field {
   scale?: number;
   /** A list of values instead of one. Works for text, integer, smallint, bigint, boolean, uuid, decimal, real and double. */
   array?: boolean;
+  /**
+   * The database column name this field had before. A migration then renames the column and
+   * keeps its data. Remove the line after the migration has run.
+   */
+  renamedFrom?: string;
   /** For `enum`: the allowed values. The database gets its own enum type, and the TypeScript type is narrowed to them. */
   values?: readonly string[];
   /** The only allowed values (text or integer). Becomes a CHECK rule, and narrows the TypeScript type. */
@@ -98,4 +103,9 @@ export interface Table {
   foreignKeys?: readonly ForeignKey[];
   hasMany?: Record<string, Relation>;
   belongsTo?: Record<string, Relation>;
+  /**
+   * The database name this table had before. A migration then renames the table instead of
+   * dropping the old one and creating a new one. Remove the line after the migration has run.
+   */
+  renamedFrom?: string;
 }

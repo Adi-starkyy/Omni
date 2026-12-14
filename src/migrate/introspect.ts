@@ -1,4 +1,5 @@
 import { normalizeDefault, normalizeType } from './defaults.js';
+import { constraintKey, type ConstraintNames } from './change-sql.js';
 import type { ColumnModel, ReferentialAction, SchemaModel, TableModel } from './model.js';
 
 /** Anything that runs a query with bound parameters. `db.sql` fits. */
@@ -36,7 +37,8 @@ const CONSTRAINTS_SQL = `
                  FROM unnest(k.confkey) WITH ORDINALITY u(attnum, position)
                  JOIN pg_attribute a ON a.attrelid = k.confrelid AND a.attnum = u.attnum
                 ORDER BY u.position) AS ref_columns,
-         k.confdeltype AS on_delete
+         k.confdeltype AS on_delete,
+         k.conname::text AS name
     FROM pg_constraint k
     JOIN pg_class c ON c.oid = k.conrelid
     JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -64,6 +66,7 @@ interface ConstraintRow {
   ref_table: string | null;
   ref_columns: string[] | null;
   on_delete: string;
+  name?: string;
 }
 
 const DELETE_ACTIONS: Record<string, ReferentialAction> = {
@@ -107,6 +110,19 @@ export async function introspect(query: QueryFn, schema = 'public'): Promise<Sch
   }
 
   return { tables: [...tables.values()] };
+}
+
+/** The real names of the primary keys, unique constraints and foreign keys, needed to drop them. */
+export async function readConstraintNames(query: QueryFn, schema = 'public'): Promise<ConstraintNames> {
+  const rows = (await query(CONSTRAINTS_SQL, [schema])).rows as unknown as ConstraintRow[];
+  const names = new Map<string, string>();
+  for (const row of rows) {
+    if (!row.name) continue;
+    if (row.kind === 'p') names.set(constraintKey.primaryKey(row.table_name), row.name);
+    else if (row.kind === 'u') names.set(constraintKey.unique(row.table_name, row.columns), row.name);
+    else names.set(constraintKey.foreignKey(row.table_name, { columns: row.columns, refTable: row.ref_table!, refColumns: row.ref_columns! }), row.name);
+  }
+  return names;
 }
 
 function columnModel(row: ColumnRow): ColumnModel {

@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach } from 'vitest';
 import { connect } from '../../src/index.js';
 import { allTables } from '../fixtures/tables.js';
 
-const URL = process.env.DATABASE_URL ?? 'postgres://postgres:postgres@localhost:5433/safeorm_test';
+const URL = process.env.DATABASE_URL ?? 'postgres://postgres:postgres@localhost:15433/safeorm_test';
 
 // Every statement that runs is recorded here, so tests can count queries.
 export const log: { sql: string; params: unknown[] }[] = [];

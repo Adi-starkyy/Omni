@@ -29,9 +29,10 @@ const FIELD_SETTINGS = [
   'scale',
   'array',
   'values',
+  'renamedFrom',
 ];
 const NUMBER_TYPES = ['smallint', 'integer', 'bigint', 'decimal', 'real', 'double'];
-const TABLE_SETTINGS = ['name', 'fields', 'hasMany', 'belongsTo', 'primaryKey', 'unique', 'foreignKeys'];
+const TABLE_SETTINGS = ['name', 'fields', 'hasMany', 'belongsTo', 'primaryKey', 'unique', 'foreignKeys', 'renamedFrom'];
 const FOREIGN_KEY_SETTINGS = ['fields', 'refTable', 'refFields', 'onDelete'];
 const ON_DELETE_VALUES = ['cascade', 'setNull', 'restrict'];
 
@@ -60,6 +61,10 @@ function checkTable(table: Table): void {
       fail(`Table "${table.name}" has an unknown setting "${setting}". Allowed: ${TABLE_SETTINGS.join(', ')}.`);
     }
   }
+  if (table.renamedFrom !== undefined) {
+    quoteName(table.renamedFrom);
+    if (table.renamedFrom === table.name) fail(`Table "${table.name}" has "renamedFrom" set to its own name. Remove it.`);
+  }
   const fieldNames = Object.keys(table.fields ?? {});
   if (fieldNames.length === 0) fail(`Table "${table.name}" needs at least one field.`);
 
@@ -81,6 +86,10 @@ function checkTable(table: Table): void {
     const column = field.column ?? name;
     quoteName(column);
     const snake = field.column ?? toSnakeCase(name);
+    if (field.renamedFrom !== undefined) {
+      quoteName(field.renamedFrom);
+      if (field.renamedFrom === snake) fail(`Field "${table.name}.${name}" has "renamedFrom" set to its own column name. Remove it.`, name);
+    }
     if (columns.has(snake)) fail(`Two fields of "${table.name}" use the column "${snake}".`, name);
     columns.add(snake);
 

@@ -11,6 +11,7 @@ import {
   buildCount,
   buildList,
   buildRemove,
+  buildTruncate,
   buildUpsert,
   type AggregateOptions,
   type Built,
@@ -18,6 +19,7 @@ import {
   type CountOptions,
   type ListOptions,
   type RemoveOptions,
+  type TruncateOptions,
   type UpsertOptions,
 } from '../sql/index.js';
 import { attachRelation, checkRelations } from './relations.js';
@@ -123,6 +125,11 @@ export function makeTableApi(table: Table, allTables: Table[], runner: Runner) {
       return (await runner.run(sql, params)).rowCount;
     },
 
+    async truncate(options: TruncateOptions) {
+      const { sql, params } = buildTruncate(table, options);
+      await runner.run(sql, params);
+    },
+
     async count(options: CountOptions = {}) {
       const { sql, params } = buildCount(table, options);
       return Number((await runner.run(sql, params)).rows[0].count); // COUNT comes back as text
@@ -140,12 +147,14 @@ export function makeTableApi(table: Table, allTables: Table[], runner: Runner) {
           return buildChange(table, options);
         case 'remove':
           return buildRemove(table, options);
+        case 'truncate':
+          return buildTruncate(table, options);
         case 'count':
           return buildCount(table, options);
         case 'aggregate':
           return buildAggregate(table, options);
         default:
-          throw new ValidationError(`explain() does not know "${kind}". Use add, list, first, change, remove, count or aggregate.`, { table: table.name });
+          throw new ValidationError(`explain() does not know "${kind}". Use add, list, first, change, remove, truncate, count or aggregate.`, { table: table.name });
       }
     },
   };

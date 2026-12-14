@@ -3,7 +3,7 @@
 import { UnsafeOperationError, ValidationError } from '../errors/index.js';
 import type { Table } from '../schema/table.js';
 import { columnOf, getField, quoteName, selectList, toParam } from './names.js';
-import type { Built, ChangeOptions, RemoveOptions } from './types.js';
+import type { Built, ChangeOptions, RemoveOptions, TruncateOptions } from './types.js';
 import { buildWhere, isEmptyWhere } from './where.js';
 
 
@@ -92,6 +92,20 @@ export function buildChange(table: Table, options: ChangeOptions): Built {
   if (where.sql) sql += ` WHERE ${where.sql}`;
   sql += ` RETURNING ${selectList(table)}`;
   return { sql, params };
+}
+
+/** TRUNCATE empties the whole table at once, so it always needs `everything: true`. */
+export function buildTruncate(table: Table, options: TruncateOptions): Built {
+  if (options?.everything !== true) {
+    throw new UnsafeOperationError(
+      `Refusing to truncate "${table.name}" without { everything: true }. Truncate deletes every row.`,
+      { table: table.name },
+    );
+  }
+  let sql = `TRUNCATE TABLE ${quoteName(table.name)}`;
+  if (options.restartIdentity === true) sql += ' RESTART IDENTITY';
+  if (options.cascade === true) sql += ' CASCADE';
+  return { sql, params: [] };
 }
 
 export function buildRemove(table: Table, options: RemoveOptions): Built {

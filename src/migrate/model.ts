@@ -18,6 +18,8 @@ export interface ColumnModel {
   identity: boolean;
   /** For an enum column: its allowed values, in order. Left out for every other type. */
   enumValues?: string[];
+  /** The column's old name, when the code says it was renamed. Only the code side has it. */
+  renamedFrom?: string;
 }
 
 export interface ForeignKeyModel {
@@ -35,6 +37,8 @@ export interface TableModel {
   /** One entry per unique constraint, each a list of columns. */
   unique: string[][];
   foreignKeys: ForeignKeyModel[];
+  /** The table's old name, when the code says it was renamed. Only the code side has it. */
+  renamedFrom?: string;
 }
 
 export interface SchemaModel {

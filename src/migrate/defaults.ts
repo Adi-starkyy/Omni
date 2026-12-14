@@ -36,6 +36,26 @@ export function parseType(type: string): ParsedType {
   };
 }
 
+export interface TypeParts {
+  /** The type without its numbers or brackets: 'varchar', 'char', 'numeric', 'text', 'integer'. */
+  base: string;
+  /** For varchar(n) and char(n). */
+  length?: number;
+  /** For numeric(p,s). */
+  precision?: number;
+  /** For numeric(p,s). A numeric(p) has scale 0. */
+  scale?: number;
+  array: boolean;
+}
+
+/** `varchar(255)` becomes { base: 'varchar', length: 255 }, `numeric(10,2)` becomes { base: 'numeric', precision: 10, scale: 2 }. */
+export function typeParts(type: string): TypeParts {
+  const { name, args, array } = parseType(type);
+  if (name === 'varchar' || name === 'char') return { base: name, ...(args[0] !== undefined ? { length: args[0] } : {}), array };
+  if (name === 'numeric' && args[0] !== undefined) return { base: name, precision: args[0], scale: args[1] ?? 0, array };
+  return { base: name, array };
+}
+
 /** Same JSON, same text: keys sorted, no whitespace. jsonb does not keep key order, so neither do we. */
 export function canonicalJson(value: unknown): string {
   return JSON.stringify(sortKeys(value));

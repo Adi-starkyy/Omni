@@ -20,7 +20,7 @@ Needs Node 20 or later and a PostgreSQL database.
 
 ```bash
 npm install
-npm run db:up        # PostgreSQL 16 on port 5433, database safeorm_test
+npm run db:up        # PostgreSQL 16 on port 15433, database safeorm_test
 npm run example      # runs examples/blog.ts
 npm test             # unit tests (no database)
 npm run test:integration
@@ -53,7 +53,7 @@ const posts = defineTable({
   belongsTo: { author: { table: 'users', key: 'userId' } },
 });
 
-const db = connect('postgres://postgres:postgres@localhost:5433/safeorm_test', { users, posts });
+const db = connect('postgres://postgres:postgres@localhost:15433/safeorm_test', { users, posts });
 
 const asha = await db.users.add({ email: 'asha@x.com', name: 'Asha' });
 const adults = await db.users.list({ where: [['age', '>=', 18]], sort: ['name', 'asc'] });
@@ -85,6 +85,32 @@ await db.close();
 | `bytea` | `Buffer` | `BYTEA` |
 | `inet` | `string` | `INET` |
 | `enum` | one of its `values` | its own PostgreSQL enum type |
+
+**Reading a database** (nothing needs to be registered as a table). Every function takes `db.sql` and only reads:
+
+```ts
+import { introspect, listDatabases, listSchemas, readTableStats, readIndexes, describeDatabase, typeParts } from '@adi-starkyy/omniorm';
+
+await listDatabases(db.sql);                       // [{ name, sizeBytes }]
+await listSchemas(db.sql);                         // ['public', 'billing']
+await introspect(db.sql, 'public');                // tables, columns, keys, foreign keys
+await readTableStats(db.sql, 'public', { exact: true }); // sizes and real row counts (exact reads every table)
+await readIndexes(db.sql);  await readViews(db.sql);  await readChecks(db.sql);
+await readEnums(db.sql);    await readComments(db.sql);  await readPartitionedTables(db.sql);
+await describeDatabase(db.sql, 'public');          // all of the above in one object
+typeParts('numeric(10,2)');                        // { base: 'numeric', precision: 10, scale: 2, array: false }
+```
+
+`introspect()` itself keeps to tables, columns and keys, so it can be compared with your code. The rest lives in the `read...` functions. Row counts are estimates unless you pass `exact: true`.
+
+**Renaming:** to rename a column or table without losing data, say what it was called before:
+
+```ts
+fullName: { type: 'text', renamedFrom: 'name' },          // column "name" becomes "full_name"
+defineTable({ name: 'people', renamedFrom: 'users', ... }) // table "users" becomes "people"
+```
+
+A migration then runs `RENAME COLUMN` / `RENAME TO`, so the data, keys and foreign keys stay. Nothing is guessed: without `renamedFrom` a changed name is a drop plus an add. Remove the `renamedFrom` line once the migration has run (leaving it is harmless). If the old name still exists in your code, the plan refuses.
 
 **Type settings:**
 
@@ -209,6 +235,8 @@ const howMany = await db.users.remove({ where: { id: asha.id } });   // number r
 ```
 
 **Safety:** `change` and `remove` throw `UnsafeOperationError` when `where` is missing or empty (`{}`, `[]`, `{ or: [] }`). TypeScript also requires `where` or `everything: true`. To touch every row, say so: `db.users.remove({ everything: true })`.
+
+`db.users.truncate({ everything: true })` empties a table at once (`TRUNCATE`). It always needs `everything: true`. Add `restartIdentity: true` to restart auto numbers, and `cascade: true` to also empty the tables that point at it (use with care).
 
 ### `count`
 

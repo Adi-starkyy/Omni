@@ -30,7 +30,7 @@ const posts = defineTable({
   },
 });
 
-const url = process.env.DATABASE_URL ?? 'postgres://postgres:postgres@localhost:5433/safeorm_test';
+const url = process.env.DATABASE_URL ?? 'postgres://postgres:postgres@localhost:15433/safeorm_test';
 
 // `log` prints every statement with its parameters, so you can see that values are never inside the SQL.
 const db = connect(url, { users, posts }, { log: (sql, params) => console.log('SQL:', sql, '\n    ', params) });

@@ -36,6 +36,13 @@ export interface RemoveOptions {
   where?: WhereInput;
   everything?: boolean;
 }
+export interface TruncateOptions {
+  everything?: boolean;
+  /** Also restart identity (auto number) counters from 1. */
+  restartIdentity?: boolean;
+  /** Also empty every table that points at this one with a foreign key. */
+  cascade?: boolean;
+}
 export interface ChangeOptions extends RemoveOptions {
   set: Record<string, unknown>;
 }

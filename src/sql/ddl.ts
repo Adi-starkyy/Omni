@@ -59,7 +59,7 @@ export function autoClause(tableName: string, fieldName: string, field: Field): 
   );
 }
 
-function quoteText(text: string): string {
+export function quoteText(text: string): string {
   if (text.includes('\0')) throw new ValidationError('A default value cannot contain a NUL character.');
   return `'${text.replaceAll("'", "''")}'`;
 }

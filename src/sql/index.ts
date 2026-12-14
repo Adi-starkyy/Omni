@@ -6,7 +6,7 @@ export { buildWhere, isEmptyWhere } from './where.js';
 export { buildCount, buildList } from './select.js';
 export { buildAdd, buildAddBatches, buildUpsert } from './insert.js';
 export { buildAggregate } from './aggregate.js';
-export { buildChange, buildRemove } from './modify.js';
+export { buildChange, buildRemove, buildTruncate } from './modify.js';
 export {
   autoClause,
   buildCreateEnum,

@@ -28,6 +28,7 @@ function tableModel(table: Table, allTables: Table[]): TableModel {
 
   return {
     name: table.name,
+    ...(table.renamedFrom ? { renamedFrom: table.renamedFrom } : {}),
     columns: fields.map(([name, field]) => columnModel(table, name, field)),
     primaryKey,
     unique: [...columnsWhere((field) => field.unique === true).map((column) => [column]), ...(table.unique ?? []).map(columnsOfFields)],
@@ -53,6 +54,7 @@ function columnModel(table: Table, name: string, field: Field): ColumnModel {
     default: defaultExpression(table.name, name, field),
     identity: isIdentity(field),
     ...(field.type === 'enum' ? { enumValues: [...(field.values ?? [])] } : {}),
+    ...(field.renamedFrom ? { renamedFrom: field.renamedFrom } : {}),
   };
 }
 

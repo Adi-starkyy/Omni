@@ -102,6 +102,7 @@ export interface ExplainArgs<T extends Table> {
   first: ListOptions<T>;
   change: ChangeOptions<T>;
   remove: RemoveOptions<T>;
+  truncate: { everything: true; restartIdentity?: boolean; cascade?: boolean };
   count: CountOptions<T>;
   aggregate: AggregateOptions<T, FieldName<T>, Record<string, AggregateSpec<T>>>;
 }
@@ -138,6 +139,11 @@ export interface TableApi<T extends Table, Tables extends Registry> {
   change(options: ChangeOptions<T>): Promise<RowOf<T>[]>;
   /** Delete matching records. Returns how many were removed. */
   remove(options: RemoveOptions<T>): Promise<number>;
+  /**
+   * Empty the whole table at once (TRUNCATE). It needs `everything: true`, like removing every row.
+   * `cascade: true` also empties the tables that point at this one, so use it with care.
+   */
+  truncate(options: { everything: true; restartIdentity?: boolean; cascade?: boolean }): Promise<void>;
   count(options?: CountOptions<T>): Promise<number>;
   /** The SQL that would run, without running it. */
   explain<K extends keyof ExplainArgs<T>>(kind: K, options?: ExplainArgs<T>[K]): Built;
