@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { UniqueError } from '../../src/index.js';
+import { QueryError, UniqueError } from '../../src/index.js';
 import { db, log, useDatabase } from './helpers.js';
 
 useDatabase();
@@ -68,6 +68,28 @@ describe('transactions', () => {
       await t.users.add({ email: 'b@x.com', name: 'B' }); // the outer transaction still works
     });
     expect(await db.users.count()).toBe(2);
+  });
+
+  it('a caught database error without a savepoint makes the transaction fail, not silently save nothing', async () => {
+    await expect(
+      db.transaction(async (t) => {
+        await t.users.add({ email: 'a@x.com', name: 'A' });
+        await t.users.add({ email: 'a@x.com', name: 'Dup' }).catch(() => {});
+      }),
+    ).rejects.toThrow(QueryError);
+    expect(await db.users.count()).toBe(0);
+  });
+
+  it('the same applies when the error is caught inside a nested transaction', async () => {
+    await db.transaction(async (t) => {
+      await t.users.add({ email: 'a@x.com', name: 'A' });
+      await expect(
+        t.transaction(async (inner) => {
+          await inner.users.add({ email: 'a@x.com', name: 'Dup' }).catch(() => {});
+        }),
+      ).rejects.toThrow(QueryError);
+    });
+    expect(await db.users.count()).toBe(1);
   });
 
   it('a successful nested transaction is kept, and a later outer failure removes it', async () => {

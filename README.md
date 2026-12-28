@@ -275,6 +275,29 @@ await db.transaction(async (t) => {
 
 `t` has the same tables and methods as `db` and uses one connection. A nested `t.transaction(...)` uses a `SAVEPOINT`, so the inner part can fail and roll back alone while the outer transaction carries on.
 
+To let one step fail and still save the rest, run it in a nested transaction and catch the error **around** it:
+
+```ts
+await db.transaction(async (t) => {
+  await t.users.add({ email: 'outer@x.com', name: 'Outer' });       // saved
+
+  try {
+    await t.transaction(async (inner) => {
+      await inner.users.add({ email: 'inner@x.com', name: 'Inner' }); // rolled back
+      throw new Error('inner failed');
+    });
+  } catch {
+    // only the inner work is undone
+  }
+
+  await t.users.add({ email: 'after@x.com', name: 'After' });       // saved
+});
+```
+
+If you do not catch the error, the whole transaction rolls back.
+
+A nested transaction is needed when a **database** error is involved. After any failed query PostgreSQL discards the whole transaction, so a bare `try/catch` around `t.users.add(...)` cannot save it. `db.transaction` then throws `QueryError` to tell you nothing was saved. Inside the callback use `t` (or `inner`), not `db`: work done through `db` is outside the transaction.
+
 ## Errors
 
 All extend `SafeORMError` and keep the original error in `cause`. Each has `table` and `fields` when known, and a plain-English message naming them.

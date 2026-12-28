@@ -2,6 +2,7 @@
 
 import pg from 'pg';
 import type { Table } from '../schema/table.js';
+import { QueryError } from '../errors/index.js';
 import type { RawResult } from '../types/index.js';
 import { translateError } from './pg-errors.js';
 import type { Runner } from './types.js';
@@ -37,6 +38,24 @@ export function createDatabase(url: string, tables: Table[], log?: LogFunction):
     }
   }
 
+  // After a failed statement PostgreSQL answers COMMIT with ROLLBACK, and does not report an error.
+  // Without this check a transaction that saved nothing would look successful.
+  async function commit(client: pg.PoolClient): Promise<void> {
+    log?.('COMMIT', []);
+    let command: string;
+    try {
+      command = (await client.query('COMMIT')).command;
+    } catch (error) {
+      throw translateError(error, tables);
+    }
+    if (command === 'ROLLBACK') {
+      throw new QueryError(
+        'Nothing was saved: a query failed inside this transaction, so PostgreSQL rolled it all back. ' +
+          'To catch an error and carry on, run that step in a nested transaction.',
+      );
+    }
+  }
+
   // Used outside any transaction: each statement picks a connection from the pool.
   const poolRunner: Runner = {
     run: (sql, params) => exec(pool, sql, params),
@@ -46,7 +65,7 @@ export function createDatabase(url: string, tables: Table[], log?: LogFunction):
       try {
         await exec(client, 'BEGIN', []);
         const result = await fn(clientRunner(client, { n: 0 }));
-        await exec(client, 'COMMIT', []);
+        await commit(client);
         return result;
       } catch (error) {
         try {
