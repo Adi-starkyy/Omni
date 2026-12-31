@@ -51,6 +51,45 @@ describe('applying a diff to PostgreSQL', () => {
     expect(rows).toEqual([{ email: 'a@x.com', score: '5' }]);
   });
 
+  it('refuses to shorten a text column when a value would be cut', async () => {
+    await db.sql(`CREATE TABLE ${DEMO} (name varchar(20), tags text[], code integer)`);
+    await db.sql(`INSERT INTO ${DEMO} VALUES ('abcdefgh', '{abcdefgh}', 123456)`);
+    const column = (name: string, type: string) => ({ name, type, nullable: true, default: null, identity: false });
+
+    for (const [name, type] of [['name', 'varchar(3)'], ['name', 'char(3)'], ['tags', 'varchar(3)[]'], ['code', 'varchar(3)']]) {
+      const [sql] = buildChangeSql([{ kind: 'changeType', table: DEMO, column: column(name, type), from: '' }]);
+      await expect(db.sql(sql)).rejects.toThrow(/too long/);
+    }
+    expect((await db.sql(`SELECT name, tags, code FROM ${DEMO}`)).rows).toEqual([{ name: 'abcdefgh', tags: ['abcdefgh'], code: 123456 }]);
+
+    // The same change goes through when everything fits.
+    const [fits] = buildChangeSql([{ kind: 'changeType', table: DEMO, column: column('name', 'varchar(8)'), from: 'varchar(20)' }]);
+    await db.sql(fits);
+    expect((await db.sql(`SELECT name FROM ${DEMO}`)).rows).toEqual([{ name: 'abcdefgh' }]);
+  });
+
+  it('refuses a number change that would round a value', async () => {
+    await db.sql(`CREATE TABLE ${DEMO} (price numeric(10,4), list numeric(10,4)[], amount double precision)`);
+    await db.sql(`INSERT INTO ${DEMO} VALUES (2.5678, '{1.0000,2.5678}', 2.5)`);
+    const alter = async (name: string, from: string, type: string) => {
+      const column = { name, type, nullable: true, default: null, identity: false };
+      const [sql] = buildChangeSql([{ kind: 'changeType', table: DEMO, column, from }]);
+      await db.sql(sql);
+    };
+
+    await expect(alter('price', 'numeric(10,4)', 'numeric(10,0)')).rejects.toThrow(/would round/);
+    await expect(alter('price', 'numeric(10,4)', 'integer')).rejects.toThrow(/would round/);
+    await expect(alter('list', 'numeric(10,4)[]', 'numeric(10,2)[]')).rejects.toThrow(/would round/);
+    await expect(alter('amount', 'double precision', 'bigint')).rejects.toThrow(/would round/);
+    const { rows } = await db.sql(`SELECT price::text, list::text, amount FROM ${DEMO}`);
+    expect(rows).toEqual([{ price: '2.5678', list: '{1.0000,2.5678}', amount: 2.5 }]);
+
+    // Fewer places is fine when no value needs the dropped ones.
+    await db.sql(`UPDATE ${DEMO} SET price = 2.5000`);
+    await alter('price', 'numeric(10,4)', 'numeric(10,1)');
+    expect((await db.sql(`SELECT price::text FROM ${DEMO}`)).rows).toEqual([{ price: '2.5' }]);
+  });
+
   it('creates a new table', async () => {
     const want: TableModel = {
       name: `${DEMO}_new`,

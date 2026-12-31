@@ -143,6 +143,39 @@ describe('buildChangeSql', () => {
     ]);
   });
 
+  it('never forces values into a shorter text type, which would cut them', () => {
+    const sql = buildChangeSql([
+      { kind: 'changeType', table: 't', column: col('a', 'varchar(3)'), from: 'varchar(20)' },
+      { kind: 'changeType', table: 't', column: col('b', 'char(2)'), from: 'text' },
+      { kind: 'changeType', table: 't', column: col('c', 'varchar(3)[]'), from: 'text[]' },
+    ]);
+    expect(sql).toEqual([
+      'ALTER TABLE "t" ALTER COLUMN "a" TYPE varchar(3) USING "a"::text',
+      'ALTER TABLE "t" ALTER COLUMN "b" TYPE char(2) USING "b"::text',
+      'ALTER TABLE "t" ALTER COLUMN "c" TYPE varchar(3)[] USING "c"::text[]',
+    ]);
+  });
+
+  it.each([
+    ['numeric(10,4)', 'numeric(10,0)', true],
+    ['numeric', 'numeric(10,2)', true],
+    ['double precision', 'numeric(10,2)', true],
+    ['text', 'numeric(10,2)', true],
+    ['numeric(10,2)', 'integer', true],
+    ['real', 'bigint', true],
+    ['numeric(10,2)[]', 'numeric(10,0)[]', true],
+    ['numeric(10,2)', 'numeric(12,2)', false],
+    ['numeric(10,2)', 'numeric(12,4)', false],
+    ['integer', 'numeric(10,2)', false],
+    ['numeric(10,0)', 'bigint', false],
+    ['numeric(10,4)', 'numeric', false],
+    ['integer', 'bigint', false],
+  ])('checks the data before a change from %s to %s only if it could round', (from, to, checked) => {
+    const [sql] = buildChangeSql([{ kind: 'changeType', table: 't', column: col('a', to), from }]);
+    expect(sql.includes('would round existing values')).toBe(checked);
+    expect(sql).toContain('ALTER TABLE "t" ALTER COLUMN "a" TYPE');
+  });
+
   it('creates an enum type once, before it is used', () => {
     const e = col('status', 't_status', { enumValues: ['a', "it's"] });
     const sql = buildChangeSql([

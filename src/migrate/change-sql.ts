@@ -7,6 +7,7 @@
 import { ValidationError } from '../errors/index.js';
 import { quoteText } from '../sql/ddl.js';
 import { quoteName } from '../sql/names.js';
+import { parseType } from './defaults.js';
 import type { Change } from './diff.js';
 import type { ColumnModel, ForeignKeyModel, TableModel } from './model.js';
 
@@ -105,9 +106,15 @@ function statementsFor(change: Change, names: ConstraintNames | undefined, origi
       return [`ALTER TABLE ${quoteName(change.table)} ADD COLUMN ${columnSql(change.column)}`];
     case 'changeType': {
       const { column } = change;
+      const old = quoteName(column.name);
+      // A forced cast to varchar(n) or char(n) cuts long values without a word. Handing over plain
+      // text lets PostgreSQL check the length and refuse instead.
+      const limited = /^(?:var)?char\(\d+\)(\[\])?$/.exec(column.type);
       // Enums are converted through text, because PostgreSQL has no direct cast from other types.
-      const using = column.enumValues ? `${quoteName(column.name)}::text::${typeSql(column)}` : `${quoteName(column.name)}::${typeSql(column)}`;
-      return [`ALTER TABLE ${quoteName(change.table)} ALTER COLUMN ${quoteName(column.name)} TYPE ${typeSql(column)} USING ${using}`];
+      const using = limited ? `${old}::text${limited[1] ?? ''}` : column.enumValues ? `${old}::text::${typeSql(column)}` : `${old}::${typeSql(column)}`;
+      const alter = `ALTER TABLE ${quoteName(change.table)} ALTER COLUMN ${quoteName(column.name)} TYPE ${typeSql(column)} USING ${using}`;
+      const test = column.enumValues ? null : roundedValue(column, change.from);
+      return [test ? refuseRounding(change.table, column, test, alter) : alter];
     }
     case 'setNullable':
       return [`ALTER TABLE ${quoteName(change.table)} ALTER COLUMN ${quoteName(change.column)} ${change.nullable ? 'DROP' : 'SET'} NOT NULL`];
@@ -161,6 +168,48 @@ function statementsFor(change: Change, names: ConstraintNames | undefined, origi
     case 'unsupported':
       throw new ValidationError(`"${change.table}${change.column ? `.${change.column}` : ''}": ${change.reason}`);
   }
+}
+
+const WHOLE_NUMBERS = ['smallint', 'integer', 'bigint'];
+const FRACTIONS = ['numeric', 'real', 'double precision'];
+const TEXTS = ['text', 'varchar', 'char'];
+
+/** A test that is true for a value the new type would round, or null when the change cannot round. */
+function roundedValue(column: ColumnModel, from: string): string | null {
+  const old = parseType(from);
+  const next = parseType(column.type);
+  const value = `${quoteName(column.name)}::text`;
+  const list = next.array ? '[]' : '';
+
+  if (next.name === 'numeric' && next.args.length > 0) {
+    // Fewer decimal places, or a source that can have any number of them.
+    const scale = next.args[1] ?? 0;
+    const couldRound =
+      old.name === 'numeric' ? old.args.length === 0 || (old.args[1] ?? 0) > scale : FRACTIONS.includes(old.name) || TEXTS.includes(old.name);
+    return couldRound ? `${value}::numeric${list} IS DISTINCT FROM ${value}::${column.type}` : null;
+  }
+  if (WHOLE_NUMBERS.includes(next.name) && FRACTIONS.includes(old.name)) {
+    const wholeAlready = old.name === 'numeric' && old.args.length > 0 && (old.args[1] ?? 0) === 0;
+    return wholeAlready ? null : `${value}::numeric${list} IS DISTINCT FROM ${value}::numeric(1000,0)${list}`;
+  }
+  return null;
+}
+
+/**
+ * PostgreSQL rounds without asking, so the check has to be ours. One statement locks the table,
+ * looks, and only then changes the type, so nothing can be written in between.
+ */
+function refuseRounding(table: string, column: ColumnModel, test: string, alter: string): string {
+  const name = quoteName(table);
+  return [
+    'DO $safeorm$ BEGIN',
+    `  LOCK TABLE ${name} IN ACCESS EXCLUSIVE MODE;`,
+    `  IF EXISTS (SELECT 1 FROM ${name} WHERE ${test}) THEN`,
+    `    RAISE EXCEPTION 'Changing ${name}.${quoteName(column.name)} to ${column.type} would round existing values. Round them yourself first, then run the migration again.';`,
+    '  END IF;',
+    `  ${alter};`,
+    'END $safeorm$',
+  ].join('\n');
 }
 
 /** The enum columns that need their type created first. */
