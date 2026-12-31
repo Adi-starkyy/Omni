@@ -19,9 +19,13 @@ export function createDatabase(url: string, tables: Table[], log?: LogFunction):
   // Default pg turns these into JS objects that shift with the local time zone (or into odd interval objects).
   // We keep them as the text PostgreSQL sends: date 'YYYY-MM-DD', datetime 'YYYY-MM-DD HH:MM:SS', interval '1 day'.
   const AS_TEXT = new Set([1082, 1114, 1186]);
+  // It also reads numeric[] as floating point numbers, which loses digits. The text[] reader keeps them as strings.
+  const NUMERIC_LIST = 1231;
+  const TEXT_LIST = 1009;
+  const defaultParser = pg.types.getTypeParser as Function;
   const types = {
     getTypeParser: (oid: number, format?: string) =>
-      AS_TEXT.has(oid) ? (text: string) => text : (pg.types.getTypeParser as Function)(oid, format),
+      AS_TEXT.has(oid) ? (text: string) => text : defaultParser(oid === NUMERIC_LIST ? TEXT_LIST : oid, format),
   } as unknown as pg.ClientConfig['types'];
 
   const pool = new pg.Pool({ connectionString: url, types });

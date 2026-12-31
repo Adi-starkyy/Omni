@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { introspect } from '../../src/migrate/introspect.js';
 import { modelFromTables } from '../../src/migrate/from-tables.js';
+import { connect, defineTable } from '../../src/index.js';
 import { gadgets } from '../fixtures/tables.js';
-import { db, useDatabase } from './helpers.js';
+import { db, URL, useDatabase } from './helpers.js';
 
 useDatabase();
 
@@ -54,6 +55,31 @@ describe('the newer field types, against PostgreSQL', () => {
   it('rounds to the scale of a decimal', async () => {
     const row = await db.gadgets.add({ code: 'G-3', price: '1.005' });
     expect(['1.00', '1.01']).toContain(row.price);
+  });
+
+  it('keeps every digit of a list of decimals', async () => {
+    const exact = defineTable({
+      name: 'exact_lists',
+      fields: { id: { type: 'integer', primary: true, auto: true }, amounts: { type: 'decimal', array: true } },
+    });
+    const own = connect(URL, { exact });
+    try {
+      await own.createTables();
+      const amounts = ['12345678901234567.89', '0.10', '-5'];
+      const added = await own.exact.add({ amounts });
+      expect(added.amounts).toEqual(amounts);
+      expect((await own.exact.get(added.id))?.amounts).toEqual(amounts);
+      expect((await own.sql(`SELECT ARRAY[1.50, NULL]::numeric[] AS list`)).rows[0].list).toEqual(['1.50', null]);
+    } finally {
+      await own.dropTables();
+      await own.close();
+    }
+  });
+
+  it('can change a list of numbers', async () => {
+    const g = await db.gadgets.add({ code: 'S-1', scores: [1, 2] });
+    const [changed] = await db.gadgets.change({ where: { id: g.id }, set: { scores: [3, 4, 5] } });
+    expect(changed.scores).toEqual([3, 4, 5]);
   });
 
   it('refuses a value outside the smallint range', async () => {

@@ -12,7 +12,8 @@ const NUMBER_TEXT = /^-?\d+(\.\d+)?$/;
 
 /** `{ increment: 1 }` or `{ decrement: 1 }` on a number field, as the sign and amount. Null for a plain value. */
 function deltaOf(table: Table, name: string, type: string, value: unknown): { sign: '+' | '-'; amount: number | string } | null {
-  if (!NUMERIC_TYPES.includes(type) || value === null || typeof value !== 'object') return null;
+  // A list field is replaced as a whole, so its new value (an array) is not an increment.
+  if (!NUMERIC_TYPES.includes(type) || table.fields[name].array || value === null || typeof value !== 'object') return null;
   const keys = Object.keys(value);
   const key = keys[0];
   if (keys.length !== 1 || (key !== 'increment' && key !== 'decrement')) {
