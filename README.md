@@ -1,12 +1,19 @@
-# @adi-starkyy/omniorm (phase 1: the basic ORM)
+# OmniORM
 
-A small TypeScript ORM for PostgreSQL with one runtime dependency (`pg`).
-This is phase 1: tables, queries, related records and transactions.
-The safe migration engine comes later (see the [Roadmap](#roadmap)).
+[![npm](https://img.shields.io/npm/v/@adi-starkyy/omniorm)](https://www.npmjs.com/package/@adi-starkyy/omniorm)
+[![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
+A small, type-safe PostgreSQL ORM for TypeScript, with one runtime dependency (`pg`).
+
+> **Early stage (0.x).** Expect bugs and breaking changes. Test carefully before trusting it with data you cannot lose.
+
+- **No code generation.** Types come straight from your table definitions.
+- **Safe by default.** Values are always bound parameters. Changing or removing every row has to be asked for.
 - **Plain-object tables.** A table is ordinary data, so other tools can read it.
-- **Types come from the definition.** No code generation.
-- **Safe by default.** Values are always bound parameters (`$1`, `$2`). Names are checked and quoted in one function. `change` and `remove` refuse to run without a condition.
+
+## Contents
+
+[Install](#install) · [Quick start](#quick-start) · [Tables](#tables) · [Queries](#queries) · [Relations](#relations) · [Transactions](#transactions) · [Errors](#errors) · [Migrations](#migrations) · [Reading a database](#reading-a-database) · [Roadmap](#roadmap) · [Contributing](#contributing)
 
 ## Install
 
@@ -14,17 +21,9 @@ The safe migration engine comes later (see the [Roadmap](#roadmap)).
 npm install @adi-starkyy/omniorm
 ```
 
-Needs Node 20 or later and a PostgreSQL database.
+Needs Node 20 or later and PostgreSQL. The package is ES modules only.
 
 ## Quick start
-
-```bash
-npm install
-npm run db:up        # PostgreSQL 16 on port 15433, database safeorm_test
-npm run example      # runs examples/blog.ts
-npm test             # unit tests (no database)
-npm run test:integration
-```
 
 ```ts
 import { connect, defineTable } from '@adi-starkyy/omniorm';
@@ -36,7 +35,6 @@ const users = defineTable({
     email:     { type: 'text',      required: true, unique: true },
     name:      { type: 'text',      required: true },
     age:       { type: 'integer' },
-    isActive:  { type: 'boolean',   required: true, default: true },
     createdAt: { type: 'timestamp', required: true, auto: true },
   },
   hasMany: { posts: { table: 'posts', key: 'userId' } },
@@ -46,307 +44,269 @@ const posts = defineTable({
   name: 'posts',
   fields: {
     id:     { type: 'uuid', primary: true, auto: true },
-    userId: { type: 'uuid', required: true, refersTo: 'users.id' },
+    userId: { type: 'uuid', required: true, refersTo: 'users.id', onDelete: 'cascade' },
     title:  { type: 'text', required: true },
-    body:   { type: 'text' },
   },
   belongsTo: { author: { table: 'users', key: 'userId' } },
 });
 
-const db = connect('postgres://postgres:postgres@localhost:15433/safeorm_test', { users, posts });
+const db = connect(process.env.DATABASE_URL!, { users, posts });
+await db.createTables(); // for trying it out, not for real schema changes
 
-const asha = await db.users.add({ email: 'asha@x.com', name: 'Asha' });
-const adults = await db.users.list({ where: [['age', '>=', 18]], sort: ['name', 'asc'] });
+const asha = await db.users.add({ email: 'asha@example.com', name: 'Asha', age: 30 });
+await db.posts.add({ userId: asha.id, title: 'Hello' });
+
+const adults = await db.users.list({
+  where: [['age', '>=', 18]],
+  sort: ['name', 'asc'],
+  with: ['posts'],
+});
+console.log(adults[0].posts[0].title); // fully typed
+
 await db.close();
 ```
 
-## Defining tables
+## Tables
 
-`defineTable({ name, fields, hasMany?, belongsTo? })` checks the definition and returns the same object, with its exact type kept.
+`defineTable` checks the definition and keeps its exact type.
 
-**Field types** and what you get in JavaScript:
+### Field types
 
-| type | JS type | PostgreSQL |
+| type | JavaScript | PostgreSQL |
 | --- | --- | --- |
-| `text` | `string` | `TEXT` |
-| `integer` | `number` | `INTEGER` |
-| `bigint` | `string` (no precision lost) | `BIGINT` |
+| `text` | `string` | `TEXT`, or `VARCHAR(n)` / `CHAR(n)` |
+| `integer`, `smallint` | `number` | `INTEGER`, `SMALLINT` |
+| `bigint` | `string` | `BIGINT` |
+| `decimal` | `string` | `NUMERIC` or `NUMERIC(p, s)` |
+| `real`, `double` | `number` | `REAL`, `DOUBLE PRECISION` |
 | `boolean` | `boolean` | `BOOLEAN` |
 | `uuid` | `string` | `UUID` |
 | `timestamp` | `Date` | `TIMESTAMPTZ` |
-| `date` | `string` (`'2024-02-29'`) | `DATE` |
-| `json` | anything JSON | `JSONB` |
-| `decimal` | `string` (no precision lost) | `NUMERIC` |
-| `smallint` | `number` | `SMALLINT` |
-| `real` / `double` | `number` | `REAL` / `DOUBLE PRECISION` |
-| `time` | `string` (`'09:30:00'`) | `TIME` |
-| `datetime` | `string` (`'2024-05-01 10:00:00'`) | `TIMESTAMP` (no time zone) |
-| `interval` | `string` (`'1 year 2 mons'`) | `INTERVAL` |
+| `datetime` | `string` | `TIMESTAMP` (no time zone) |
+| `date`, `time`, `interval` | `string` | `DATE`, `TIME`, `INTERVAL` |
+| `json` | any JSON value | `JSONB` |
 | `bytea` | `Buffer` | `BYTEA` |
 | `inet` | `string` | `INET` |
-| `enum` | one of its `values` | its own PostgreSQL enum type |
+| `enum` | one of its `values` | a PostgreSQL enum type |
 
-**Reading a database** (nothing needs to be registered as a table). Every function takes `db.sql` and only reads:
+`bigint` and `decimal` are strings so no digits are lost.
 
-```ts
-import { introspect, listDatabases, listSchemas, readTableStats, readIndexes, describeDatabase, typeParts } from '@adi-starkyy/omniorm';
+### Field settings
 
-await listDatabases(db.sql);                       // [{ name, sizeBytes }]
-await listSchemas(db.sql);                         // ['public', 'billing']
-await introspect(db.sql, 'public');                // tables, columns, keys, foreign keys
-await readTableStats(db.sql, 'public', { exact: true }); // sizes and real row counts (exact reads every table)
-await readIndexes(db.sql);  await readViews(db.sql);  await readChecks(db.sql);
-await readEnums(db.sql);    await readComments(db.sql);  await readPartitionedTables(db.sql);
-await describeDatabase(db.sql, 'public');          // all of the above in one object
-typeParts('numeric(10,2)');                        // { base: 'numeric', precision: 10, scale: 2, array: false }
-```
+| setting | meaning |
+| --- | --- |
+| `primary`, `required`, `unique` | the usual rules |
+| `auto` | the database fills it: `uuid`, `timestamp`, `date`, or an identity number |
+| `default` / `defaultSql` | a plain value, or a SQL expression such as `"now() + interval '7 days'"` (your own text only, never user input) |
+| `requiredOnCreate` | `add()` requires it, while the column stays nullable for old rows |
+| `refersTo: 'table.field'`, `onDelete` | foreign key; `'cascade'`, `'setNull'` or `'restrict'` |
+| `min`, `max`, `oneOf` | become a `CHECK` rule; `oneOf` also narrows the type |
+| `length`, `fixed` | `VARCHAR(n)`, or `CHAR(n)` with `fixed` |
+| `precision`, `scale` | `NUMERIC(p, s)` |
+| `array` | a list, for example `string[]` |
+| `values` | the values of an `enum` |
+| `column` | column name (default: `createdAt` becomes `created_at`) |
+| `renamedFrom` | the old column name, see [Migrations](#migrations) |
 
-`introspect()` itself keeps to tables, columns and keys, so it can be compared with your code. The rest lives in the `read...` functions. Row counts are estimates unless you pass `exact: true`.
-
-**Renaming:** to rename a column or table without losing data, say what it was called before:
-
-```ts
-fullName: { type: 'text', renamedFrom: 'name' },          // column "name" becomes "full_name"
-defineTable({ name: 'people', renamedFrom: 'users', ... }) // table "users" becomes "people"
-```
-
-A migration then runs `RENAME COLUMN` / `RENAME TO`, so the data, keys and foreign keys stay. Nothing is guessed: without `renamedFrom` a changed name is a drop plus an add. Remove the `renamedFrom` line once the migration has run (leaving it is harmless). If the old name still exists in your code, the plan refuses.
-
-**Type settings:**
-
-- `{ type: 'text', length: 255 }` is `VARCHAR(255)`. Add `fixed: true` for `CHAR(n)`.
-- `{ type: 'decimal', precision: 10, scale: 2 }` is `NUMERIC(10, 2)`.
-- `array: true` makes a list: `{ type: 'text', array: true }` is `TEXT[]` and `string[]` in TypeScript. Works for text, integer, smallint, bigint, boolean, uuid, decimal, real and double. In `where`, a list field supports `=`, `!=`, `contains` (has all of these) and `overlaps` (has at least one).
-- `{ type: 'enum', values: ['draft', 'live'] }` creates a PostgreSQL enum type named `table_column` (for example `posts_status`) and narrows the TypeScript type to the values. `createTables()` creates the type first.
-- `timestamp` is `TIMESTAMPTZ`. Use `datetime` only when you really want a time without a time zone.
-- `sum` and `avg` work on smallint, integer, bigint and decimal. `min`, `max` also work on real, double, text, dates and times.
-
-**Field flags:** `primary`, `required`, `unique`, `default`, `auto`, `refersTo: 'table.field'`, `onDelete`, `min`, `max`, `oneOf`, `column`, `requiredOnCreate`, `length`, `fixed`, `precision`, `scale`, `array`, `values`.
-
-- Field `createdAt` is stored in column `created_at` (`toSnakeCase`). Use `column: 'name'` to override.
-- `primary` means "never null", just like `required`. A table has one primary key, which can be made of several fields (see below).
-- `auto` lets the database fill the value: `uuid` (`gen_random_uuid()`), `timestamp` (`now()`), `date`, and `integer`/`bigint` (identity column).
-- `requiredOnCreate: true` leaves the column nullable in the database, but `add()` rejects a record that leaves the field out (or gives `null`), both in the TypeScript type and at runtime. It protects old rows during future migrations.
-- `onDelete` (needs `refersTo`) says what happens to this row when the row it points to is deleted:
-  `'cascade'` deletes it too, `'setNull'` keeps it and clears the link (the field must not be `required`),
-  `'restrict'` refuses the delete. Without `onDelete` the delete is refused (`ForeignKeyError`).
-- `min` / `max` (any number type) and `oneOf` (text, integer) become a `CHECK` rule in the database.
-  `oneOf: ['admin', 'member']` also narrows the TypeScript type to `'admin' | 'member'`. A broken rule throws `CheckError`.
-  They are fixed values written in the table definition, so they are written into `CREATE TABLE` (like `default`).
-- `defaultSql: "now() + interval '7 days'"` is a default written as a SQL expression (`default` only takes plain values). It goes into `CREATE TABLE` as raw SQL, so use text you wrote yourself, never user input. It cannot be combined with `default` or `auto`, and it makes the field optional in `add()`.
-- Relations: `hasMany: { posts: { table: 'posts', key: 'userId' } }` means `posts.userId` points to `users.id`. `belongsTo: { author: { table: 'users', key: 'userId' } }` means `posts.userId` points to `users.id`. A field called `or` is not allowed.
-
-**Keys over several fields.** These are settings on the table, next to `fields`. Each needs at least two fields; for one field, use the flag on the field.
+### Keys over several fields
 
 ```ts
-export const teamMembers = defineTable({
+const teamMembers = defineTable({
   name: 'team_members',
   fields: {
-    teamId: { type: 'uuid', refersTo: 'teams.id', onDelete: 'cascade' },
-    userId: { type: 'uuid', refersTo: 'users.id', onDelete: 'cascade' },
-    role: { type: 'text', required: true, default: 'member' },
+    teamId: { type: 'uuid' },
+    userId: { type: 'uuid' },
+    role:   { type: 'text', required: true, default: 'member' },
   },
-  primaryKey: ['teamId', 'userId'], // both fields are never null
+  primaryKey: ['teamId', 'userId'],
 });
-
-export const notes = defineTable({
-  name: 'notes',
-  fields: { /* teamId, userId, slug ... */ },
-  unique: [['teamId', 'slug']], // the pair must be unique, each field alone may repeat
-  foreignKeys: [{ fields: ['teamId', 'userId'], refTable: 'team_members', refFields: ['teamId', 'userId'], onDelete: 'cascade' }],
-});
+// await db.teamMembers.get({ teamId, userId })
 ```
 
-- With a composite primary key, `get` takes an object: `db.teamMembers.get({ teamId, userId })`.
-- `foreignKeys` entries need `refFields` that match the other table's primary key or a `unique` rule (same types, any order). This is checked in `connect()`.
-- `upsert` can use these as `on`: `{ on: ['teamId', 'userId'] }`.
-- Relations (`hasMany`, `belongsTo`) still need a single-field primary key on the table they point at.
+`unique: [['teamId', 'slug']]` and `foreignKeys: [{ fields, refTable, refFields, onDelete }]` work the same way.
 
-**Types.** `RowOf<T>` is what you get back: required fields are `T`, others are `T | null`. `NewRowOf<T>` is what `add` accepts: fields that are `required` with no `default`/`auto` (and every `requiredOnCreate` field) are mandatory, the rest are optional.
-
-## Connecting
+## Queries
 
 ```ts
-const db = connect(url, { users, posts }, { log: (sql, params) => console.log(sql, params) });
+await db.users.add({ email: 'bo@example.com', name: 'Bo' });
+await db.users.addMany([{ email: 'c@example.com', name: 'C' }]); // all or nothing
+await db.users.get(id);                                          // record or null
+await db.users.first({ where: { email: 'bo@example.com' } });    // record or null
+await db.users.count({ where: [['age', '>', 18]] });
 ```
 
-- Uses a `pg.Pool`. `log` is optional and is called before every statement.
-- `db.sql(text, params)` runs raw SQL with bound parameters.
-- `db.createTables()` / `db.dropTables()` run `CREATE TABLE IF NOT EXISTS` / `DROP TABLE IF EXISTS` in the right order. **Only for tests and demos.** Real schema changes will use the migration engine.
-- `db.close()` closes the pool.
-
-## Methods
-
-### `add` / `addMany`
+### Listing
 
 ```ts
-const asha = await db.users.add({ email: 'asha@x.com', name: 'Asha' });
-const saved = await db.users.addMany([{ email: 'a@x.com', name: 'A' }, { email: 'b@x.com', name: 'B' }]);
-```
-
-Return what was saved (including generated `id` and `createdAt`). Required fields and `requiredOnCreate` fields are checked before any SQL is sent. `addMany([])` throws. Big inputs are split so no statement has more than 65,535 parameters, and all batches run in one transaction (if one fails, none are saved).
-
-### `get`
-
-```ts
-const one = await db.users.get(asha.id);   // the record, or null
-```
-
-### `list`
-
-```ts
-const rows = await db.users.list({
-  where: [['age', '>=', 18], ['name', 'like', 'A%']],
-  sort:  ['createdAt', 'desc'],          // or [['age', 'asc'], ['name', 'asc']]
-  take:  20,                             // LIMIT
-  skip:  0,                              // OFFSET
-  with:  ['posts'],                      // load related records
+await db.users.list({
+  where: [['age', 'between', [18, 30]], ['name', 'ilike', 'a%']],
+  sort: [['age', 'desc'], ['name', 'asc']],
+  take: 20,
+  skip: 0,
+  select: ['id', 'name', 'age'], // only these fields (not together with `with`)
+  distinct: true,                // then sort only by selected fields
 });
 ```
 
-**`where`**
+- **Equality:** `{ name: 'Bo', age: null }` (`null` means `IS NULL`).
+- **Operators:** `=`, `!=`, `<`, `<=`, `>`, `>=`, `like`, `ilike`, `in`, `not in`, `between`, and for list fields `contains` and `overlaps`.
+- **OR:** `{ or: [{ name: 'Bo' }, [['age', '>', 40]]] }`, once, at the top level.
+- A value of `undefined` is an error, so a filter is never dropped by accident.
+- Inside a transaction, `lock: 'update'` or `'share'` locks the matching rows.
 
-- Short form: `{ email: 'a@x.com', isActive: true }` means all are equal. `null` means `IS NULL`.
-- Long form: `[['age', '>=', 18], ['name', 'like', 'A%']]`, joined with AND.
-- OR, once, at the top level: `{ or: [{ name: 'Bo' }, [['age', '>', 40]]] }`.
-- Operators: `=`, `!=`, `<`, `<=`, `>`, `>=`, `like`, `ilike`, `in`, `not in`.
-- `in` / `not in` send the whole list as one parameter (`= ANY($1)` / `<> ALL($1)`), so the list can be any length, even empty.
-- Field names in `where`, `sort` and `set` must be real fields: a TypeScript error and a runtime error. A value of `undefined` is an error (it would silently drop the filter); use `null`.
-- Without `sort`, PostgreSQL does not promise an order. Add `sort` when you use `take`/`skip`.
-
-### `first`
-
-Like `list`, but returns one record or `null`.
+### Changing and removing
 
 ```ts
-const first = await db.users.first({ where: { email: 'asha@x.com' } });
+await db.users.change({ where: { id }, set: { name: 'Asha K', age: { increment: 1 } } });
+await db.users.remove({ where: { id } });
 ```
 
-### `change`
+Without a `where`, `change` and `remove` throw `UnsafeOperationError`. To touch every row, say `{ everything: true }`. The same applies to `db.users.truncate({ everything: true })`, which also takes `restartIdentity` and `cascade`.
+
+### Insert or update
 
 ```ts
-const updated = await db.users.change({ where: { id: asha.id }, set: { name: 'Asha K' } });   // updated records
+await db.users.upsert({ email: 'asha@example.com', name: 'Asha K' }, { on: ['email'] });
 ```
 
-### `remove`
+### Totals and groups
 
 ```ts
-const howMany = await db.users.remove({ where: { id: asha.id } });   // number removed
+await db.users.aggregate({
+  groupBy: ['age'],
+  compute: { people: ['count'], newest: ['max', 'createdAt'] },
+  sort: ['people', 'desc'],
+});
 ```
 
-**Safety:** `change` and `remove` throw `UnsafeOperationError` when `where` is missing or empty (`{}`, `[]`, `{ or: [] }`). TypeScript also requires `where` or `everything: true`. To touch every row, say so: `db.users.remove({ everything: true })`.
+`count` returns a number. `sum` and `avg` return strings.
 
-`db.users.truncate({ everything: true })` empties a table at once (`TRUNCATE`). It always needs `everything: true`. Add `restartIdentity: true` to restart auto numbers, and `cascade: true` to also empty the tables that point at it (use with care).
-
-### `count`
+### Raw SQL and previews
 
 ```ts
-const n = await db.users.count({ where: { isActive: true } });
+await db.sql('SELECT * FROM users WHERE age > $1', [18]);
+db.users.explain('list', { where: [['age', '>', 18]] }); // the SQL, without running it
 ```
 
-### `explain`
+## Relations
 
-Shows the SQL and parameters without running anything. Kinds: `add`, `list`, `first`, `change`, `remove`, `count`.
+`with` loads related records using one extra query per relation, so there is no N+1 problem.
 
 ```ts
-db.users.explain('list', { where: [['age', '>', 18]], take: 5 });
-// { sql: 'SELECT ... FROM "users" WHERE "age" > $1 LIMIT $2', params: [18, 5] }
+await db.users.list({ with: ['posts'] });   // user.posts
+await db.posts.list({ with: ['author'] });  // post.author
 ```
 
-## Related records
-
-`with` loads related records with **one extra query per relation**, then attaches them in memory (no N+1 problem).
-
-```ts
-const users = await db.users.list({ with: ['posts'] });    // user.posts: Post[]
-const posts = await db.posts.list({ with: ['author'] });   // post.author: User | null
-```
-
-The result type includes only the relations you asked for.
+The table that a relation points at needs a single-field primary key.
 
 ## Transactions
 
 ```ts
 await db.transaction(async (t) => {
-  const u = await t.users.add({ email: 'b@x.com', name: 'Bo' });
-  await t.posts.add({ userId: u.id, title: 'Hello' });
-});   // commits if it finishes, rolls back if it throws
+  const user = await t.users.add({ email: 'd@example.com', name: 'D' });
+  await t.posts.add({ userId: user.id, title: 'First' });
+}); // commits if it finishes, rolls back if it throws
 ```
 
-`t` has the same tables and methods as `db` and uses one connection. A nested `t.transaction(...)` uses a `SAVEPOINT`, so the inner part can fail and roll back alone while the outer transaction carries on.
-
-To let one step fail and still save the rest, run it in a nested transaction and catch the error **around** it:
+A nested transaction is a savepoint. Use one when a step may fail and the rest should still be saved:
 
 ```ts
 await db.transaction(async (t) => {
-  await t.users.add({ email: 'outer@x.com', name: 'Outer' });       // saved
+  await t.users.add({ email: 'outer@example.com', name: 'Outer' }); // saved
 
   try {
     await t.transaction(async (inner) => {
-      await inner.users.add({ email: 'inner@x.com', name: 'Inner' }); // rolled back
-      throw new Error('inner failed');
+      await inner.users.add({ email: 'outer@example.com', name: 'Duplicate' }); // fails
     });
   } catch {
     // only the inner work is undone
   }
-
-  await t.users.add({ email: 'after@x.com', name: 'After' });       // saved
 });
 ```
 
-If you do not catch the error, the whole transaction rolls back.
-
-A nested transaction is needed when a **database** error is involved. After any failed query PostgreSQL discards the whole transaction, so a bare `try/catch` around `t.users.add(...)` cannot save it. `db.transaction` then throws `QueryError` to tell you nothing was saved. Inside the callback use the object that callback was given: `inner` inside a nested transaction (using the outer `t` there throws), and never `db`, which is outside the transaction.
-
-A transaction has one database connection, so nested transactions started together (`Promise.all`) run **one after another**, not in parallel.
+- A bare `try/catch` around a failed query is not enough: PostgreSQL discards the whole transaction. `db.transaction` then throws `QueryError` to say nothing was saved.
+- Inside a callback, use the object that callback was given (`inner`, not `t`). Never use `db`, which is outside the transaction.
+- Nested transactions started together (`Promise.all`) run one after another, because they share one connection.
 
 ## Errors
 
-All extend `SafeORMError` and keep the original error in `cause`. Each has `table` and `fields` when known, and a plain-English message naming them.
+Every error extends `SafeORMError`, keeps the original in `cause`, and has `table` and `fields` when known.
 
-| class | when |
+| error | when |
 | --- | --- |
 | `ValidationError` | bad input, caught before the database is touched |
-| `UnsafeOperationError` | `change`/`remove` without `where` |
-| `UniqueError` | PostgreSQL 23505 |
-| `ForeignKeyError` | PostgreSQL 23503 |
-| `NotNullError` | PostgreSQL 23502 |
-| `CheckError` | PostgreSQL 23514 (a `min`, `max` or `oneOf` rule was broken) |
+| `UnsafeOperationError` | changing, removing or truncating every row without saying so |
+| `UniqueError` | a unique value already exists |
+| `ForeignKeyError` | a foreign key rule was broken |
+| `NotNullError` | a required value is missing |
+| `CheckError` | a `min`, `max` or `oneOf` rule was broken |
 | `QueryError` | any other database problem |
 
-## Project layout
+## Migrations
 
+**Unfinished.** You can compare your tables with a live database and get the SQL. There is no preview command or CLI yet, so read the SQL before running it, and try it on a copy first.
+
+```ts
+import { buildChangeSql, diff, introspect, modelFromTables, readConstraintNames } from '@adi-starkyy/omniorm';
+
+const changes = diff(modelFromTables([users, posts]), await introspect(db.sql));
+const statements = buildChangeSql(changes, await readConstraintNames(db.sql));
+console.log(statements.join(';\n'));
+
+await db.transaction(async (t) => {
+  for (const sql of statements) await t.sql(sql);
+});
 ```
-src/
-  index.ts          public exports
-  errors/           error classes
-  schema/           table.ts (the shapes), define.ts (defineTable + checks)
-  sql/              pure functions that build SQL + params, no I/O
-    names.ts          quoteName, toSnakeCase, column mapping
-    where.ts  select.ts  insert.ts  modify.ts  ddl.ts
-  types/            row.ts (RowOf, NewRowOf), query.ts, relations.ts, api.ts
-  client/           everything that talks to PostgreSQL
-    connect.ts        connect() and the db object
-    runner.ts         pg.Pool, transactions, savepoints (the only place that runs SQL)
-    table-api.ts      the methods on db.<table>
-    relations.ts      `with` loading
-    registry.ts       checks at connect()
-    pg-errors.ts      PostgreSQL errors -> SafeORM errors
-tests/
-  fixtures/         tables shared by the tests
-  unit/             no database needed (also holds the compile-time type checks)
-  integration/      real PostgreSQL
-examples/blog.ts
+
+- **Columns missing from your code are dropped**, with their data. Tables missing from your code are left alone.
+- To rename without losing data, say what it was called: `fullName: { type: 'text', renamedFrom: 'name' }`, or `renamedFrom: 'users'` on a table.
+- A change that would cut text or round a number is refused.
+
+**Known limits**
+
+- There are no data-loss warnings with row counts yet.
+- Changes to `min`, `max` and `oneOf` are not detected, and new tables created this way do not get those rules.
+- Changing the type of a column that has a default fails.
+- Changing a date and time to `date`, or `double` to `real`, loses detail without warning.
+- Some defaults show up as changes even when nothing changed.
+- Enum values and indexes are not migrated.
+
+## Reading a database
+
+These only read, and need no table definitions.
+
+```ts
+import { describeDatabase, listDatabases, listSchemas, readTableStats } from '@adi-starkyy/omniorm';
+
+await listDatabases(db.sql);
+await listSchemas(db.sql);
+await readTableStats(db.sql, 'public', { exact: true }); // sizes and row counts
+await describeDatabase(db.sql, 'public');                // tables, views, indexes, checks, enums, comments
 ```
+
+Each part is also available alone: `introspect`, `readViews`, `readIndexes`, `readChecks`, `readEnums`, `readComments`, `readPartitionedTables`.
 
 ## Roadmap
 
-Not built yet:
+1. Data-loss warnings with real row counts
+2. Plan preview, then apply in one transaction
+3. Command-line tool
+4. CHECK rules and indexes in migrations
 
-- Migration engine: compare code-defined tables with the live database
-- SQL preview and data-loss warnings (a preview page)
-- Rename detection
-- Pooled-connection-URL detection
-- Batched nested inserts
-- Other databases (all database calls are behind one `run(sql, params)` function for this reason)
-- A CLI
+## Contributing
+
+Issues and questions are welcome.
+
+```bash
+npm install
+npm test                    # unit tests, no database
+npm run db:up               # PostgreSQL 16 in Docker, port 15433
+npm run test:integration
+npm run example
+```
+
+`src/sql` builds SQL with no I/O, `src/client` talks to PostgreSQL, `src/schema` checks definitions, and `src/migrate` compares and reads databases.
+
+## License
+
+[MIT](LICENSE) © Adrijo Bhowmik
