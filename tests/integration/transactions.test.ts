@@ -92,6 +92,96 @@ describe('transactions', () => {
     expect(await db.users.count()).toBe(1);
   });
 
+  describe('nested transactions started at the same time', () => {
+    const later = () => new Promise((resolve) => setTimeout(resolve, 30));
+    const emails = async () => (await db.users.list({ sort: ['email', 'asc'] })).map((u) => u.email);
+    const person = (email: string) => ({ email, name: 'N' });
+
+    it('a failing one does not undo the one beside it', async () => {
+      await db.transaction(async (t) => {
+        const results = await Promise.allSettled([
+          t.transaction(async (a) => {
+            await a.users.add(person('a@x.com'));
+            await later();
+            throw new Error('a failed');
+          }),
+          t.transaction((b) => b.users.add(person('b@x.com'))),
+        ]);
+        expect(results.map((r) => r.status)).toEqual(['rejected', 'fulfilled']);
+      });
+      expect(await emails()).toEqual(['b@x.com']);
+    });
+
+    it('a later failure keeps the earlier success', async () => {
+      await db.transaction(async (t) => {
+        await Promise.allSettled([
+          t.transaction((a) => a.users.add(person('a@x.com'))),
+          t.transaction(async (b) => {
+            await b.users.add(person('b@x.com'));
+            await later();
+            throw new Error('b failed');
+          }),
+        ]);
+      });
+      expect(await emails()).toEqual(['a@x.com']);
+    });
+
+    it('both succeed', async () => {
+      await db.transaction(async (t) => {
+        await Promise.all([
+          t.transaction((a) => a.users.add(person('a@x.com'))),
+          t.transaction(async (b) => {
+            await later();
+            await b.users.add(person('b@x.com'));
+          }),
+        ]);
+      });
+      expect(await emails()).toEqual(['a@x.com', 'b@x.com']);
+    });
+
+    it('a plain query beside a failing nested transaction is kept', async () => {
+      await db.transaction(async (t) => {
+        await Promise.allSettled([
+          t.transaction(async (a) => {
+            await later();
+            throw new Error('a failed');
+          }),
+          t.users.add(person('plain@x.com')),
+        ]);
+      });
+      expect(await emails()).toEqual(['plain@x.com']);
+    });
+
+    it('using the outer object inside a nested transaction throws instead of hanging', async () => {
+      await db.transaction(async (t) => {
+        await expect(t.transaction(() => t.users.add(person('a@x.com')))).rejects.toThrow(/use the object it gives you/);
+        await expect(t.transaction(() => t.transaction(async () => {}))).rejects.toThrow(/use the object it gives you/);
+        await t.users.add(person('after@x.com'));
+      });
+      expect(await emails()).toEqual(['after@x.com']);
+    });
+
+    it('work still waiting when the transaction fails is rolled back too', async () => {
+      let late: Promise<unknown> = Promise.resolve();
+      await expect(
+        db.transaction(async (t) => {
+          late = t.transaction(async (a) => {
+            await later();
+            await a.users.add(person('late@x.com'));
+          });
+          throw new Error('outer failed');
+        }),
+      ).rejects.toThrow('outer failed');
+      await late;
+      expect(await emails()).toEqual([]);
+    });
+
+    it('a transaction object cannot be used after it has finished', async () => {
+      const kept = await db.transaction(async (t) => ({ t }));
+      await expect(kept.t.users.add(person('a@x.com'))).rejects.toThrow(/already finished/);
+    });
+  });
+
   it('a successful nested transaction is kept, and a later outer failure removes it', async () => {
     await expect(
       db.transaction(async (t) => {

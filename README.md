@@ -296,7 +296,9 @@ await db.transaction(async (t) => {
 
 If you do not catch the error, the whole transaction rolls back.
 
-A nested transaction is needed when a **database** error is involved. After any failed query PostgreSQL discards the whole transaction, so a bare `try/catch` around `t.users.add(...)` cannot save it. `db.transaction` then throws `QueryError` to tell you nothing was saved. Inside the callback use `t` (or `inner`), not `db`: work done through `db` is outside the transaction.
+A nested transaction is needed when a **database** error is involved. After any failed query PostgreSQL discards the whole transaction, so a bare `try/catch` around `t.users.add(...)` cannot save it. `db.transaction` then throws `QueryError` to tell you nothing was saved. Inside the callback use the object that callback was given: `inner` inside a nested transaction (using the outer `t` there throws), and never `db`, which is outside the transaction.
+
+A transaction has one database connection, so nested transactions started together (`Promise.all`) run **one after another**, not in parallel.
 
 ## Errors
 

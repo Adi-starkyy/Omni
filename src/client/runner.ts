@@ -1,5 +1,6 @@
 // The PostgreSQL runner: a pg.Pool, transactions and savepoints.
 
+import { AsyncLocalStorage } from 'node:async_hooks';
 import pg from 'pg';
 import type { Table } from '../schema/table.js';
 import { QueryError } from '../errors/index.js';
@@ -56,18 +57,24 @@ export function createDatabase(url: string, tables: Table[], log?: LogFunction):
     }
   }
 
+  // The nested transactions the current code is running inside. `parent` is the one waiting for it.
+  const inside = new AsyncLocalStorage<{ parent: Runner; open: boolean }[]>();
+
   // Used outside any transaction: each statement picks a connection from the pool.
   const poolRunner: Runner = {
     run: (sql, params) => exec(pool, sql, params),
     async transaction(fn) {
       const client = await pool.connect();
       let discard = false;
+      const scope = transactionScope(client, { n: 0 });
       try {
         await exec(client, 'BEGIN', []);
-        const result = await fn(clientRunner(client, { n: 0 }));
+        const result = await fn(scope.runner);
+        await scope.finish();
         await commit(client);
         return result;
       } catch (error) {
+        await scope.finish();
         try {
           await exec(client, 'ROLLBACK', []);
         } catch {
@@ -81,29 +88,70 @@ export function createDatabase(url: string, tables: Table[], log?: LogFunction):
   };
 
   // Used inside a transaction: one connection, nested transactions are SAVEPOINTs.
-  function clientRunner(client: pg.PoolClient, counter: { n: number }): Runner {
+  //
+  // Savepoints are a stack on that one connection, so two of them open side by side would undo
+  // each other's work. Everything on one level therefore takes turns: a nested transaction has
+  // the connection to itself until it is done.
+  function transactionScope(client: pg.PoolClient, counter: { n: number }) {
+    let last: Promise<unknown> = Promise.resolve();
+    let finished = false;
+
+    function inTurn<T>(task: () => Promise<T>): Promise<T> {
+      if (finished) {
+        return Promise.reject(new QueryError('This transaction has already finished. Is an "await" missing?'));
+      }
+      // Waiting here would never end: this level is itself waiting for the code that is asking.
+      if (inside.getStore()?.some((frame) => frame.open && frame.parent === runner)) {
+        return Promise.reject(
+          new QueryError('Inside a nested transaction, use the object it gives you (for example "inner"), not the outer one.'),
+        );
+      }
+      const result = last.then(task);
+      last = result.catch(() => {}); // a failure must not block whoever is next
+      return result;
+    }
+
     const runner: Runner = {
-      run: (sql, params) => exec(client, sql, params),
-      async transaction(fn) {
-        // The name is generated here, never from user input, so it is safe to put in the SQL.
-        const name = `safeorm_sp_${++counter.n}`;
-        await exec(client, `SAVEPOINT ${name}`, []);
-        try {
-          const result = await fn(runner);
-          await exec(client, `RELEASE SAVEPOINT ${name}`, []);
-          return result;
-        } catch (error) {
+      run: (sql, params) => inTurn(() => exec(client, sql, params)),
+      transaction: (fn) =>
+        inTurn(async () => {
+          // The name is generated here, never from user input, so it is safe to put in the SQL.
+          const name = `safeorm_sp_${++counter.n}`;
+          await exec(client, `SAVEPOINT ${name}`, []);
+          const child = transactionScope(client, counter);
+          const frame = { parent: runner, open: true };
           try {
-            await exec(client, `ROLLBACK TO SAVEPOINT ${name}`, []);
+            const result = await inside.run([...(inside.getStore() ?? []), frame], () => fn(child.runner));
+            await child.finish();
             await exec(client, `RELEASE SAVEPOINT ${name}`, []);
-          } catch {
-            // If the rollback fails too, the outer transaction is broken anyway. Report the first error.
+            return result;
+          } catch (error) {
+            await child.finish();
+            try {
+              await exec(client, `ROLLBACK TO SAVEPOINT ${name}`, []);
+              await exec(client, `RELEASE SAVEPOINT ${name}`, []);
+            } catch {
+              // If the rollback fails too, the outer transaction is broken anyway. Report the first error.
+            }
+            throw error;
+          } finally {
+            frame.open = false;
           }
-          throw error;
-        }
-      },
+        }),
     };
-    return runner;
+
+    // Waits for work that was started but not awaited (Promise.all gives up at the first error),
+    // so nothing can run after COMMIT or on a connection that went back to the pool.
+    async function finish(): Promise<void> {
+      let seen: Promise<unknown>;
+      do {
+        seen = last;
+        await seen;
+      } while (seen !== last);
+      finished = true;
+    }
+
+    return { runner, finish };
   }
 
   return { runner: poolRunner, close: () => pool.end() };
